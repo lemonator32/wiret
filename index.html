@@ -235,6 +235,10 @@
   .t-kw { color: var(--t-kw); } .t-str { color: var(--t-str); } .t-attr { color: var(--t-attr); }
   .t-comment { color: var(--t-comment); font-style: italic; } .t-num { color: var(--t-num); }
   .t-kind { color: var(--t-kind); }
+  /* the ~ of a metadata block: a chip, filled while its block is folded away */
+  .fold { border-radius: 3px; color: var(--muted); }
+  .fold.shut { background: var(--cur-bg); box-shadow: inset 0 0 0 1px var(--faint); }
+  .fold.open { box-shadow: inset 0 0 0 1px var(--cur-bg); }
   textarea { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 10px;
              border: 0; outline: 0; resize: none; background: transparent; color: transparent;
              caret-color: var(--text); font: inherit; white-space: pre; overflow: auto; tab-size: 2;
@@ -288,6 +292,7 @@
       <option value="700">Slow</option><option value="300" selected>Medium</option><option value="100">Fast</option>
     </select>
     <label title="Run with the bundled math library, so results are the same on every machine"><input type="checkbox" id="det"> Deterministic</label>
+    <label title="Show each metadata block ~{…} in the Source pane as its ~ alone; click a ~ to open or close its line"><input type="checkbox" id="fold"> Fold ~{…}</label>
   </div>
   <span id="ready">Loading…</span>
 </header>

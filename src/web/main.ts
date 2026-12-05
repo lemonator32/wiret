@@ -2,6 +2,7 @@
 import { Session, nodeKey } from "./debugger.js";
 import { GraphView } from "./graphview.js";
 import { makeHighlighter } from "./syntax.js";
+import { Folded } from "./fold.js";
 import { API as api } from "../core/webapi.js";
 import { init as initRuntime } from "../core/vm.js";
 import { CONTENT } from "../core/content.gen.js";
@@ -72,7 +73,7 @@ function canEdit() {
 function applyEdit(req) {
   const ok = canEdit();
   if (ok !== true) { say(ok, true); recheck(); return false; }
-  const before = $("src").value;
+  const before = source();
   let r = api.edit(before, graphName, req);
   if (r.comments) {
     if (!confirm(`The source has ${r.comments} '//' comment(s) that are not directly above a statement, ` +
@@ -101,11 +102,12 @@ function applyEdit(req) {
 
 /** Replace the source text after a graph edit, undo or redo; the last run is now stale. */
 function setText(text) {
-  const ta = $("src"), top = ta.scrollTop, before = ta.value;
+  const before = source();
   if (trace) stop();
   counts = fault = null;
-  ta.value = text;
-  ta.scrollTop = top;
+  editingLine = null;
+  history.undo.length = history.redo.length = 0;     // the text undo is of the old text
+  showSource(text);
   recheck();
   setButtons();
   flashChanges(before, text);
@@ -124,8 +126,10 @@ function flashChanges(before, after) {
     if (cls === "col") { d.dataset.start = start; d.dataset.end = end; }
     return d;
   };
-  box.append(...ch.lines.map((l) => strip("line", l)),
-             ...ch.spans.map(([l, s, e]) => strip("col", l, s, e)));
+  // the columns are the source's; a folded line shows them shifted left
+  const cols = ch.spans.map(([l, s, e]) => [l, folded.displayCol(l - 1, s), folded.displayCol(l - 1, e)])
+    .filter(([, s, e]) => e > s);                    // a change inside a folded block has no columns
+  box.append(...ch.lines.map((l) => strip("line", l)), ...cols.map(([l, s, e]) => strip("col", l, s, e)));
   if (ch.lines.length) scrollToLine(ch.lines[0]);
   syncScroll();
 }
@@ -149,7 +153,7 @@ function undo() {
   if (!undoStack.length) return say("Nothing to undo.");
   const ok = canEdit();
   if (ok !== true) return say(ok, true);
-  redoStack.push($("src").value);
+  redoStack.push(source());
   setText(undoStack.pop());
   say("Undone.");
 }
@@ -158,7 +162,7 @@ function redo() {
   if (!redoStack.length) return;
   const ok = canEdit();
   if (ok !== true) return say(ok, true);
-  undoStack.push($("src").value);
+  undoStack.push(source());
   setText(redoStack.pop());
   say("Redone.");
 }
@@ -168,7 +172,7 @@ function redo() {
 async function openPalette(world, at, context) {
   const ok = canEdit();
   if (ok !== true) return say(ok, true);
-  const text = $("src").value, ctx = context ?? null;
+  const text = source(), ctx = context ?? null;
   const first = api.palette(text, graphName, "", ctx);
   if (!first) return;
   if (!first.total) return say(`No node has a pin that fits ${context[0]}.${context[2]}.`, true);
@@ -186,7 +190,7 @@ async function openPalette(world, at, context) {
  *  what was chosen: an edit (asking for text first if it needs some), or something the page
  *  does itself. */
 async function openMenu(target, at, world) {
-  const entries = api.menu($("src").value, graphName, target);
+  const entries = api.menu(source(), graphName, target);
   if (!entries.length) return;
   for (const e of entries) {
     if (e.client === "breakpoint") {
@@ -217,7 +221,7 @@ async function openMenu(target, at, world) {
 async function editPin(node, pin, at) {
   const ok = canEdit();
   if (ok !== true) return say(ok, true);
-  const prompt = api.literalPrompt($("src").value, graphName, node, pin);
+  const prompt = api.literalPrompt(source(), graphName, node, pin);
   if (!prompt) return;
   if (prompt.type === "bool") return applyEdit({ op: "toggle", node, pin });
   const text = await gv.ask(at, {
@@ -259,7 +263,7 @@ async function boot() {
   };
   addEventListener("pagehide", keepLesson);
   $("lesson").disabled = false;
-  await host.init({ getText: () => $("src").value, setText: (text, path) => { loadText(text, path); }, say });
+  await host.init({ getText: () => source(), setText: (text, path) => { loadText(text, path); }, say });
   $("ready").textContent = `${host.name} · ready in ${((performance.now() - t0) / 1000).toFixed(2)} s`;
   $("lesson").onchange();
   setButtons();
@@ -299,7 +303,7 @@ async function openLesson(key) {
 /** Keep the open lesson's text in my_lessons if it changed since it was loaded or last kept. */
 function keepLesson() {
   if (!host.lessons || lesson === null) return;
-  const text = $("src").value;
+  const text = source();
   if (text === lessonSaved) return;
   lessonSaved = text;
   const name = copyName(lesson);
@@ -354,7 +358,10 @@ function loadText(text, path, key = null) {
   lesson = key;
   lessonSaved = text;
   host.opened(path);
-  $("src").value = text;
+  editingLine = null;
+  foldOpen.clear();
+  history.undo.length = history.redo.length = 0;
+  showSource(text, 0);
   $("src").scrollTop = 0;
   $("flash").replaceChildren();                      // the last edit's changes were in the old text
   breakpoints.clear();
@@ -370,11 +377,18 @@ function loadText(text, path, key = null) {
 
 function recheck() {
   keepLesson();                                       // every change of the text comes here
-  const r = api.check($("src").value);
+  const r = api.check(source());
   const parsed = !r.diags.some((d) => d.code === "parse");
   if (parsed) { nodes = r.nodes; graphs = r.graphs; }
   lineNodes = new Map();
   for (const [g, ns] of Object.entries(nodes)) for (const [n, i] of Object.entries(ns)) lineNodes.set(i.line, [g, n]);
+  // the line of a parse error is shown whole
+  const pe = r.diags.find((d) => d.code === "parse");
+  const errLine = pe?.line ? pe.line - 1 : null;
+  if (errLine !== errorLine) {
+    errorLine = errLine;
+    refold();
+  }
   problems = r.diags;
   renderProblems();
   renderGutter();
@@ -481,7 +495,7 @@ async function record(mode) {
   say(debugging ? "Recording the run…" : "Running…");
   await new Promise((r) => setTimeout(r, 20));          // let the message paint
   const t0 = performance.now();
-  const r = api.debugRun($("src").value, "Main", $("det").checked, FUEL, debugging ? 5000 : 0);
+  const r = api.debugRun(source(), "Main", $("det").checked, FUEL, debugging ? 5000 : 0);
   const ms = Math.round(performance.now() - t0);
   problems = r.diags; renderProblems();
   if (r.diags.some((d) => d.severity === "error")) {   // did not compile
@@ -668,7 +682,131 @@ function setButtons() {
 /** The coloured copy of the source behind the textarea. */
 function paintSource() {
   if (!highlighter) return;
-  $("paint").firstElementChild.innerHTML = highlighter.html($("src").value) + "\n";
+  // each metadata block's `~` is a chip: filled when its block is folded, outlined when open
+  const marks = new Map();
+  for (const [line, cols] of folded.tildes) {
+    const shut = new Set((folded.hidden.get(line) ?? []).map(([t]) => t));
+    marks.set(line, new Map(cols.map((c) => [c, shut.has(c) ? "fold shut" : "fold open"])));
+  }
+  $("paint").firstElementChild.innerHTML = highlighter.html(folded.display, marks) + "\n";
+}
+
+// ---------- folding metadata blocks ----------
+/* The textarea shows a folded copy of the source (fold.ts): each metadata block `~{...}` of a
+ * closed line is its `~` alone. The source itself is `folded.full`. A click on a `~` opens or
+ * closes the blocks of its line, remembered by the line's text, as the desktop prototype does.
+ * The line being typed on stays open, and so does the line of a parse error. */
+let folded = new Folded("", () => false);
+const foldOpen = new Map();   // line text -> true (opened by a click) or false (closed by one)
+let editingLine = null;       // the line index being typed on
+let errorLine = null;         // the line index of the parse error
+let foldOn = localStorage.getItem("wiret.fold") !== "0";
+
+/** The program's text: the source, not the folded copy the textarea shows. */
+function source() {
+  return folded.full;
+}
+
+const isClosed = (i, text) => !(foldOpen.get(text) ?? !foldOn) && i !== editingLine && i !== errorLine;
+
+/** Show `full` in the textarea, folded, keeping the scroll position and the selection (given
+ *  as source offsets, or kept from before). */
+function showSource(full, selStart = null, selEnd = selStart) {
+  const ta = $("src");
+  if (selStart === null) {
+    selStart = folded.toFull(ta.selectionStart);
+    selEnd = folded.toFull(ta.selectionEnd);
+  }
+  folded = new Folded(full, isClosed);
+  if (ta.value !== folded.display) {
+    const top = ta.scrollTop, left = ta.scrollLeft;
+    ta.value = folded.display;
+    ta.scrollTop = top;
+    ta.scrollLeft = left;
+  }
+  const a = folded.toDisplay(selStart), b = folded.toDisplay(selEnd);
+  if (ta.selectionStart !== a || ta.selectionEnd !== b) ta.setSelectionRange(a, b);
+  paintSource();
+}
+
+/** Fold again after what is open changed. */
+const refold = () => showSource(folded.full);
+
+/** The line index of the caret in the textarea. */
+const caretLine = () => folded.where($("src").selectionStart)[0];
+
+/** The `~` of a metadata block under the pointer, as [line index, column], or null. */
+function tildeAt(e) {
+  const ta = $("src"), r = ta.getBoundingClientRect();
+  const line = Math.floor((e.clientY - r.top - PAD + ta.scrollTop) / LH);
+  const col = Math.floor((e.clientX - r.left - PAD + ta.scrollLeft) / charWidth());
+  return folded.tildes.get(line)?.includes(col) ? [line, col] : null;
+}
+
+$("src").addEventListener("mousemove", (e) => { $("src").style.cursor = tildeAt(e) ? "pointer" : ""; });
+$("src").addEventListener("mousedown", (e) => {
+  const hit = e.button === 0 && !e.shiftKey ? tildeAt(e) : null;
+  if (!hit) return;
+  e.preventDefault();                                  // keep the caret where it was
+  const [line] = hit;
+  const text = folded.full.split("\n")[line];
+  foldOpen.set(text, folded.hidden.has(line));         // open a closed line, close an open one
+  if (editingLine === line) editingLine = null;
+  refold();
+});
+
+$("fold").checked = foldOn;
+$("fold").onchange = () => {
+  foldOn = $("fold").checked;
+  localStorage.setItem("wiret.fold", foldOn ? "1" : "0");
+  foldOpen.clear();
+  refold();
+};
+
+/** Leaving the line being typed on folds its blocks again. */
+function leftLine() {
+  if (editingLine !== null && caretLine() !== editingLine) {
+    editingLine = null;
+    refold();
+  }
+}
+
+// ---------- undo of typing ----------
+/* Setting the textarea's text, as folding does, clears the browser's own undo, so the Source
+ * pane keeps its own: the source and caret before each burst of typing. A graph edit or a new
+ * program clears it, as it did the browser's. */
+const history = { undo: [], redo: [], last: 0, kind: "" };
+
+function remember(kind) {
+  const now = Date.now();
+  // a burst: the same kind of edit, less than a second apart, and no new line
+  if (kind !== history.kind || now - history.last > 1000 || kind === "break") {
+    history.undo.push({ full: folded.full, caret: folded.toFull($("src").selectionStart) });
+    if (history.undo.length > 500) history.undo.shift();
+  }
+  history.redo.length = 0;
+  history.last = now;
+  history.kind = kind;
+}
+
+function textUndo(from, to) {
+  if ($("src").readOnly || !from.length) return;
+  to.push({ full: folded.full, caret: folded.toFull($("src").selectionStart) });
+  const s = from.pop();
+  history.kind = "";
+  editingLine = null;
+  showSource(s.full, s.caret);
+  textChanged();
+}
+
+/** What follows any change of the text in the Source pane. */
+function textChanged() {
+  if (trace) stop();                                   // the last run was of other text
+  counts = fault = null;
+  $("flash").replaceChildren();
+  renderGutter();
+  clearTimeout(checkJob);
+  checkJob = setTimeout(recheck, 350);
 }
 
 /** The source cannot be edited while a recording of it is being stepped through. */
@@ -736,7 +874,7 @@ function renderHighlights() {
 /** The last line of the node written on `line`: where its parenthesised input block closes.
  *  Parentheses inside its {…} attributes, strings and comments do not count. */
 function blockEnd(line) {
-  const lines = $("src").value.split("\n");
+  const lines = source().split("\n");
   let depth = 0, braces = 0;
   for (let i = line - 1; i < lines.length; i++) {
     const s = lines[i];
@@ -815,23 +953,49 @@ function caretMoved() {
 }
 
 let checkJob = null;
+$("src").addEventListener("beforeinput", (e) => {
+  if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {   // the browser's own: see history
+    e.preventDefault();
+    e.inputType === "historyUndo" ? textUndo(history.undo, history.redo) : textUndo(history.redo, history.undo);
+    return;
+  }
+  remember(e.inputType === "insertLineBreak" ? "break" : e.inputType.startsWith("delete") ? "delete" : "insert");
+});
 $("src").addEventListener("input", () => {
-  if (trace) stop();                                   // the last run was of other text
-  counts = fault = null;
-  $("flash").replaceChildren();
-  renderGutter();
-  clearTimeout(checkJob);
-  checkJob = setTimeout(recheck, 350);
+  const ta = $("src");
+  const r = folded.edit(ta.value, ta.selectionStart);
+  editingLine = folded.where(ta.selectionStart)[0];     // keep the line being typed on open
+  showSource(r.full, r.caret);
+  textChanged();
 });
 $("src").addEventListener("scroll", syncScroll);
-$("src").addEventListener("click", caretMoved);
-$("src").addEventListener("keyup", (e) => { if (e.key.startsWith("Arrow") || e.key.startsWith("Page")) caretMoved(); });
+$("src").addEventListener("click", () => { leftLine(); caretMoved(); });
+$("src").addEventListener("keyup", (e) => {
+  if (e.key.startsWith("Arrow") || e.key.startsWith("Page") || e.key === "Home" || e.key === "End") { leftLine(); caretMoved(); }
+});
+$("src").addEventListener("blur", () => { if (editingLine !== null) { editingLine = null; refold(); } });
 $("src").addEventListener("keydown", (e) => {
-  if (e.key === "Tab" && !$("src").readOnly) {
+  const ta = $("src");
+  if (ta.readOnly) return;
+  if (e.key === "Tab") {
     e.preventDefault();
     document.execCommand("insertText", false, "  ");
+  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
+    e.preventDefault();
+    const redo = e.key === "y" || e.shiftKey;
+    redo ? textUndo(history.redo, history.undo) : textUndo(history.undo, history.redo);
   }
 });
+// copying or cutting a folded selection takes the source it stands for, blocks and all
+for (const type of ["copy", "cut"]) {
+  $("src").addEventListener(type, (e) => {
+    const ta = $("src");
+    if (ta.selectionStart === ta.selectionEnd) return;
+    e.clipboardData.setData("text/plain", folded.full.slice(folded.toFull(ta.selectionStart), folded.toFull(ta.selectionEnd)));
+    e.preventDefault();
+    if (type === "cut" && !ta.readOnly) document.execCommand("delete");
+  });
+}
 
 // ---------- controls ----------
 function runOrContinue() { session && !session.finished ? move("run") : start("run"); }

@@ -331,7 +331,7 @@ Code that nothing reaches is kept, after a `!`, at the end of the body. It must 
 
 #### Metadata blocks
 
-How a node is drawn is written in its **metadata block**, `~{...}`, before the node's kind: `exec ~{(420, 0), label="Say hello"} Call host.Log(...)`. It is for display only, may be left out, and never affects the semantic hash. Standing first, it is easy to skip when reading the program, and an editor may fold every metadata block to its `~` until it is clicked.
+How a node is drawn is written in its **metadata block**, `~{...}`, before the node's kind: `exec ~{(420, 0), label="Say hello"} Call host.Log(...)`. It is for display only, may be left out, and never affects the semantic hash. Standing first, it is easy to skip when reading the program, and the Source pane folds every metadata block to its `~` until it is clicked.
 
 - The first slot is the node's position, `(x, y)`, with no key; coordinates are integers, so there is no floating-point noise in diffs. A node with a metadata block always has a position. The other attributes follow as `key=value`, in alphabetical order: `collapsed`, `color`, `hidden` (a list of pin names), `label`, `size`. Unknown keys, including a third party's dotted ones (`x.acme.pin=[a, b]`), are preserved and sorted with the rest. Writing `pos=` or putting the block after the kind, as earlier drafts did, is a syntax error that shows the new form.
 - A node without a metadata block is auto-placed by the editor, and gets one when first saved. This makes LLM-generated graphs valid without layout.

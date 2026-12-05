@@ -51,14 +51,26 @@ export function makeHighlighter(rules) {
     return out;
   };
 
-  /** The text as HTML, each coloured token in a <span class="t-TAG">. */
-  const html = (text) => text.split("\n").map((line) => {
+  /** The text as HTML, each coloured token in a <span class="t-TAG">. `marks`, line index ->
+   *  column -> class, wraps single characters in a <span> of their own: the `~` of a
+   *  metadata block, which the Source pane draws as a chip. */
+  const html = (text, marks = null) => text.split("\n").map((line, i) => {
+    const mk = marks?.get(i);
+    const esc = (from, to) => {
+      if (!mk) return escape(line.slice(from, to));
+      let s = "";
+      for (let j = from; j < to; j++) {
+        const c = mk.get(j);
+        s += c ? `<span class="${c}">${escape(line[j])}</span>` : escape(line[j]);
+      }
+      return s;
+    };
     let s = "", at = 0;
     for (const [a, b, tag] of spans(line)) {
-      s += escape(line.slice(at, a)) + `<span class="t-${tag}">${escape(line.slice(a, b))}</span>`;
+      s += esc(at, a) + `<span class="t-${tag}">${esc(a, b)}</span>`;
       at = b;
     }
-    return s + escape(line.slice(at));
+    return s + esc(at, line.length);
   }).join("\n");
 
   return { spans, html };
