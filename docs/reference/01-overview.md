@@ -16,7 +16,7 @@ Wiret is a graph-first programming language whose source of truth is a text file
 2. **Resolved, not inferred.** The file stores the fully resolved graph. Wildcard pins have concrete types, every automatic conversion is an explicit `Convert` node, and no behaviour depends on editor-side inference. What you read is what compiles.
 3. **Every wire is written exactly once.** A data wire is written at its consumer; an exec wire is the order of `exec` statements, an output's block, or a `goto`. This matches Blueprint's rules (a data input has one source, an exec output has one target) and makes dangling wires impossible to express.
 4. **Reads in the order it runs.** A function is written as its `exec` statements from `Entry`, with the blocks of a branching node nested where they run, so the text reads like the graph is followed (section 2.3).
-5. **Semantics and presentation are separable.** Where a node is drawn (position, colour, size) is in its attribute block, `{pos=(x, y)}`, and explanations are `@note` decorators; neither ever changes bytecode or the semantic hash, but both are stored, canonicalised and diffed so every collaborator sees the same graph.
+5. **Semantics and presentation are separable.** Where a node is drawn (position, colour, size) is in its metadata block, `~{(x, y)}`, and frames and free text are presentation nodes (`pres`), and explanations are `@note` decorators; neither ever changes bytecode or the semantic hash, but both are stored, canonicalised and diffed so every collaborator sees the same graph.
 6. **Preserve what you do not understand.** Unknown decorators and attributes survive load and save unchanged (the GML rule).
 7. **Deterministic in deterministic mode.** With `WR_CFG_DETERMINISTIC`, the same `.wbc` and the same logged sequence of host calls give the same results: wrapping integer arithmetic, specified floating-point and NaN behaviour, insertion-ordered maps and sets, defined scheduling order, a host-driven clock. The conditions and the exclusions (wall-clock interrupts, unlogged host callbacks) are in section 4.10; outside that mode nothing beyond memory safety is promised.
 8. **Small core, big library.** The compiler knows a few dozen node kinds. Loops, `DoOnce`, `Gate` and similar are macros written in Wiret itself.
@@ -38,7 +38,7 @@ Compiler stages: parse, resolve names, type-check, validate graphs, expand macro
 | --- | --- |
 | Unreal Blueprints | Exec pins versus data pins, pure versus impure nodes, macros, collapsed graphs, event dispatchers, interfaces, layout boxes, reroute nodes, latent nodes, visible conversion nodes, Sequence-style "finish this branch, then the next". |
 | LLVM IR | One instruction per line, named values, explicit types everywhere, metadata attached to the thing it describes (our `@` decorators). |
-| DOT | Addressing a part of a node (`node:port` becomes `node.pin`), attribute lists (our `{key=value}` attribute blocks), clusters (our boxes). |
+| DOT | Addressing a part of a node (`node:port` becomes `node.pin`), attribute lists (our `~{key=value}` metadata blocks), clusters (our `Box` presentation nodes). |
 | GML | Nested key/value attributes, plain ASCII portability, mandatory preservation of unknown attributes, "unsafe" capitalised keys. |
 | WebAssembly | Section-based binary, LEB128 integers, value-type codes, custom sections for names and debug data, single-pass validation. |
 | JVM | Class, interface and vtable model, exception handler tables, an attribute system, a verifier that runs before execution. |
