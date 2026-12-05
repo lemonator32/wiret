@@ -151,6 +151,15 @@ export class GraphView {
     this.world.append(boxes, wires, nodes, pins, over, this.temp);
 
     for (const b of g.boxes) {
+      if (b.kind === "Note") {     // a `pres Note`: text on the canvas; dragging moves it alone
+        const n = h("div", "gv-box-title gv-textnote", b.text);
+        n.dataset.box = b.id;
+        Object.assign(n.style, { left: `${b.x}px`, top: `${b.y}px`, background: b.color });
+        if (b.w) n.style.width = `${b.w}px`;
+        if (b.h) n.style.height = `${b.h}px`;
+        boxes.append(n);
+        continue;
+      }
       const d = h("div", "gv-box");
       d.dataset.boxbody = b.id;
       Object.assign(d.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`,
@@ -288,6 +297,12 @@ export class GraphView {
                             "\nDrag to wire it" + (dir === "in" && !p.exec ? "; double-click to type a value" : "");
           hit.append(tip);
           pins.append(shape, hit);
+          if (dir === "out" && p.alias) {   // `.pin as alias`: its name in `it`, outside the node
+            const a = this.#text(px + PIN_R * 2.4, py - PIN_R * 1.6, p.alias, "gv-alias", "sw");
+            a.style.color = p.color;
+            a.title = `${n.id}.${p.name} is read as it.${p.alias}`;
+            over.append(a);
+          }
         }
       }
       let outline = C.nodeEdge, width = 1;
@@ -740,7 +755,7 @@ export class GraphView {
                             : this.graph.boxes.find((b) => b.id === id);
         if (item) {
           // a box carries the nodes that lie inside it (they are not members of it: section 2.3)
-          const inside = nodeEl ? [] : this.graph.nodes
+          const inside = nodeEl || item.kind === "Note" ? [] : this.graph.nodes
             .filter((n) => n.x >= item.x && n.x <= item.x + item.w && n.y >= item.y && n.y <= item.y + item.h)
             .map((n) => [n, n.x, n.y]);
           Object.assign(drag, { kind: "move", id, item, x0: item.x, y0: item.y, inside });

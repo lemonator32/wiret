@@ -29,11 +29,15 @@ export function makeHighlighter(rules) {
     token.lastIndex = 0;
     for (let m; (m = token.exec(line)); ) {
       if (!m[0]) { token.lastIndex++; continue; }
-      let tag = tagOf(m[0]);
+      let tag = m[0] === "as" ? "kw" : tagOf(m[0]);
       if (tag === "kw") {      // as syntax.is_name: a keyword only where a statement starts
         const before = line.slice(0, m.index), after = line.slice(m.index + m[0].length);
         const rest = after.trimStart(), word = m[0];
-        if (after.startsWith(".") || after.startsWith("(") || rest.startsWith("=") ||
+        if (word === "it" && after.startsWith(".") && !before.endsWith(".")) {
+          // `it.index`: the captured pins
+        } else if (word === "as" && before.includes("|")) {
+          // `.each|.index as row|`
+        } else if (after.startsWith(".") || after.startsWith("(") || rest.startsWith("=") ||
             (rest.startsWith(":") && !rest.startsWith("::"))) tag = null;
         else if (!/^\s*!?\s*$/.test(before)) {
           const prev = before.trim().split(/\s+/);
