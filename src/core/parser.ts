@@ -8,9 +8,12 @@ import { ModuleIndex, signature } from "./registry.js";
 import { pyRepr } from "./pyutil.js";
 
 export const KEYWORDS = new Set(("wiret module use extern const var local enum struct interface class impl macro " +
-  "func event dispatcher node state exec goto box self").split(" "));
+  "func event dispatcher node state exec goto pres self it").split(" "));
 /** Keywords are contextual (section 2.1); only these words can never be a name. */
 export const RESERVED = new Set(["true", "false", "null"]);
+/** `it` holds the output pins captured by the enclosing blocks and, at the top of a graph, its
+ * parameters (section 2.3); it is never a node's name. */
+export const IT = "it";
 
 export const UNSUPPORTED_ITEMS = new Set<string>();
 
@@ -19,8 +22,11 @@ export const INT_TYPES = new Set(["i8", "u8", "i16", "u16", "i32", "u32", "i64",
 export const GENERICS_HINT = "type arguments are written with '#<', as in Add#<i32> or array#<i32>";
 export const FLOW_HINT = "the 'flow' block was removed: write the nodes as 'exec' statements in the order " +
   "they run (section 2.3)";
-export const LAYOUT_HINT = "the 'layout' block was removed: write a node's position in its attribute block, " +
-  "'Kind{pos=(x, y)}(...)', and its notes as @note(\"...\") lines above it";
+export const LAYOUT_HINT = "the 'layout' block was removed: write a node's position in its metadata block, " +
+  "'~{(x, y)} Kind(...)', and its notes as @note(\"...\") lines above it";
+export const META_HINT = "a node's metadata block is written before its kind, with its position first: " +
+  "'~{(x, y), label=\"...\"} Kind(...)'";
+export const BOX_HINT = "a box is a presentation node now: 'pres ~{(x, y), size=(w, h), title=\"...\"} Box()'";
 
 export class ParseError extends Error {
   constructor(public msg: string, public line = 0, public col = 0) {
@@ -93,7 +99,7 @@ export function lex(text: string): [Tok[], RawComment[]] {
     } else if (text.startsWith("->", i) || text.startsWith("<-", i) || text.startsWith("::", i)) {
       toks.push(new Tok("punct", text.slice(i, i + 2), line, col));
       i += 2;
-    } else if ("(){}[]<>,:=.@#!|".includes(c)) {
+    } else if ("(){}[]<>,:=.@#!|~".includes(c)) {
       toks.push(new Tok("punct", c, line, col));
       i += 1;
     } else {
@@ -142,6 +148,8 @@ class Body {
   named = new Map<string, Node>();
   placed = new Set<string>();
   bare: [PinRef, string, Tok][] = [];
+  /** `it.name` read at the top level, resolved at the end */
+  its: [PinRef, string, Tok][] = [];
   gotos: [Node, string | null, string, string | null, Tok, string[]][] = [];
   regions = 0;
   boxes = 0;
@@ -282,8 +290,12 @@ export class Parser {
       if (NODE_GENERICS.includes(name))
         throw new ParseError(`'@${name}' is a named generic argument now, written after the ` +
                              `node's kind: '#${name}<...>'`, t.line, t.col);
-      const a = new Attr(name, this.atP("(") ? this.attrArgs() : null);
-      (SEMANTIC_ATTRS.has(name) ? attrs : meta).push(a);
+      if (name === "attach") {
+        meta.push(this.attachment(t));
+      } else {
+        const a = new Attr(name, this.atP("(") ? this.attrArgs() : null);
+        (SEMANTIC_ATTRS.has(name) ? attrs : meta).push(a);
+      }
       if (lines && this.at("nl")) {
         this.next();
         if (this.at("nl") || this.atP("}") || this.at("eof"))
@@ -293,6 +305,65 @@ export class Parser {
       if (this.atP("#") && this.atP("[", 1)) this.error("decorators are written @name(...), not #[...]");
     }
     return [meta, attrs];
+  }
+
+  /** `@attach(Note(.message <- "..."))`: an attachable presentation node fixed to what
+   * follows (section 2.4). A Note is the only one, and `@note("...")` is its shorthand, so it
+   * is kept as that note. */
+  attachment(at: Tok): Attr {
+    if (!this.atP("("))
+      throw new ParseError("@attach takes the node it attaches, as in '@attach(Note(.message <- \"...\"))'", at.line, at.col);
+    this.next();
+    this.skipNl();
+    const kt = this.peek();
+    const kind = this.ident("an attachable node, Note(...)");
+    if (kind !== "Note")
+      throw new ParseError(`'${kind}' cannot be attached; only a Note can, as in '@attach(Note(.message <- "..."))'`, kt.line, kt.col);
+    const props = this.presInputs(kind, ["message", "detached"]);
+    this.skipNl();
+    this.expectP(")");
+    const text = props.get("message");
+    if (text === undefined) throw new ParseError("an attached Note needs its text, '.message <- \"...\"'", kt.line, kt.col);
+    const args: [string | null, Lit][] = [[null, text]];
+    if (props.has("detached")) args.push(["detached", props.get("detached")!]);
+    return new Attr("note", args);
+  }
+
+  /** The inputs of a presentation node, `(.message <- "...", ...)`: literals only, since it
+   * executes nothing and has no data (section 2.3). */
+  presInputs(kind: string, pins: string[]): Map<string, Lit> {
+    this.expectP("(");
+    const out = new Map<string, Lit>();
+    this.skipNl();
+    while (!this.atP(")")) {
+      if (!this.atP(".")) this.error("expected an input, '.pin <- value', or ')'");
+      this.next();
+      const pt = this.peek();
+      const pin = this.ident("pin name");
+      if (!pins.includes(pin))
+        throw new ParseError(`${kind} has no input '${pin}'; it takes ${pins.map((p) => "." + p).join(", ")}`, pt.line, pt.col);
+      this.expectP("<-");
+      this.skipNl();
+      const vt = this.peek();
+      const v = this.literal();
+      if (v.kind !== "string") throw new ParseError(`${kind}'s '.${pin}' is text, written in quotes`, vt.line, vt.col);
+      out.set(pin, v);
+      this.inputSep();
+    }
+    this.next();
+    return out;
+  }
+
+  /** After an input: a comma, and then the next input or `)`. A comma follows every input,
+   * the last one too or not (section 2.3). */
+  inputSep(): void {
+    if (this.atP(",")) {
+      this.next();
+      this.skipNl();
+      return;
+    }
+    this.skipNl();
+    if (!this.atP(")")) this.error("expected ',' after an input; inputs are separated by commas");
   }
 
   noTrailing(): void {
@@ -857,21 +928,22 @@ export class Parser {
   finishBody(st: Body): void {
     const g = st.g;
     const entry = g.nodes.find((n) => n.kind === "Entry")?.id ?? null;
-    const params = new Set(g.params.map((p) => p.name));
-    if (g.receiver) params.add("self");
+    const params = itParams(g);
     for (const [ref, name, tok] of st.bare) {
-      if (st.named.has(name)) {
-        ref.node = name;
-        ref.pin = null;
-        this.defaults.push([g.name, ref, null, tok]);
-      } else if (params.has(name) && entry !== null) {
+      if (!st.named.has(name) && params.has(name))
+        throw new ParseError(`'${name}' is a parameter: read it as 'it.${name}', or its ` +
+                             `local's current value with 'GetLocal ${name}()'`, tok.line, tok.col);
+      // a named node, or kept as written; the checker reports it (E0101)
+      ref.node = name;
+      ref.pin = null;
+      this.defaults.push([g.name, ref, null, tok]);
+    }
+    for (const [ref, name] of st.its) {
+      if (params.has(name) && entry !== null) {
         ref.node = entry;
         ref.pin = name;
-      } else {
-        ref.node = name;
-        ref.pin = null;
-        this.defaults.push([g.name, ref, null, tok]);
       }
+      // else kept as `it.name`, which names no node; the checker reports it (E0101)
     }
     for (const [src, pin, name, tpin, , cm] of st.gotos) src.execs.push(new ExecOut(pin, name, tpin, cm));
     this.body_state = null;
@@ -891,7 +963,11 @@ export class Parser {
       if ((this.atKw("local") || this.atKw("state")) && this.at("id", null, 1)) {
         if (!top) this.error("a local is declared at the top of the function");
         this.next();
+        const lt = this.peek();
         const name = this.ident();
+        if (t.value === "local" && g.kind !== "macro" && [...g.params, ...g.result_list].some((p) => p.name === name))
+          throw new ParseError(`'${name}' is already a local: a function's parameters ` +
+                               `and results are its locals (section 2.3)`, lt.line, lt.col);
         this.expectP(":");
         const ty = this.type();
         let def: Lit | null = null;
@@ -902,11 +978,12 @@ export class Parser {
         (t.value === "local" ? g.locals : g.states).push(new Local(name, ty, def, attrs, meta, cm));
         this.endStmt();
       } else if (this.atKw("box") && this.atP("{", 1)) {
-        if (!top) this.error("a box is declared at the top of the function");
-        if (attrs.length) this.error(`a box takes no @${attrs[0].name}`);
+        this.error(BOX_HINT);
+      } else if (this.atKw("pres") && (this.atP("~", 1) || this.at("id", null, 1))) {
+        if (!top) this.error("a presentation node is declared at the top of the function");
+        if (attrs.length) this.error(`a presentation node takes no @${attrs[0].name}`);
         this.next();
-        const props = this.attrBlock();
-        g.boxes.push(this.makeBox(st, props, meta, t));
+        g.boxes.push(this.presNode(st, meta, t));
         this.endStmt();
       } else if (this.atKw("node") && this.at("id", null, 1) && this.atP("=", 2)) {
         if (!top || region) this.error("a named node is declared at the top of the function, with 'node name = ...'");
@@ -914,6 +991,7 @@ export class Parser {
         const nt = this.peek();
         const name = this.ident("node name");
         if (st.named.has(name)) throw new ParseError(`two nodes are named '${name}'`, nt.line, nt.col);
+        if (name === IT || name === "self") throw new ParseError(`'${name}' cannot name a node`, nt.line, nt.col);
         this.expectP("=");
         const at = this.anchors.length;
         this.anchors.push([this.i, ["node", g.name, name]]);
@@ -941,9 +1019,16 @@ export class Parser {
           tpin = this.ident("exec input");
         }
         const src = g.node(cur[0])!;
-        const bound = Parser.lookup(scope, name);
-        if (bound !== null && tpin === null) src.execs.push(new ExecOut(cur[1], bound[0], bound[1], cm));
-        else st.gotos.push([src, cur[1], name, tpin, nt, cm]);
+        if (name === IT) {
+          // `goto it.break`: an exec input captured by an enclosing block
+          const bound = tpin === null ? null : Parser.lookup(scope, tpin);
+          if (bound === null) throw new ParseError(`no enclosing block captures '${tpin}'`, nt.line, nt.col);
+          src.execs.push(new ExecOut(cur[1], bound[0], bound[1], cm));
+        } else if (tpin === null && Parser.lookup(scope, name) !== null && !st.named.has(name)) {
+          throw new ParseError(`'${name}' is a captured exec input: write 'goto it.${name}'`, nt.line, nt.col);
+        } else {
+          st.gotos.push([src, cur[1], name, tpin, nt, cm]);
+        }
         cur = null;
         this.endStmt();
       } else if (this.atKw("exec")) {
@@ -1003,7 +1088,7 @@ export class Parser {
     const g = st.g;
     const namedRef = this.at("id") && !(
       this.atP("(", 1) || this.atP("{", 1) || this.atP("#", 1) || this.at("id", null, 1) ||
-      this.at("str", null, 1) || this.atP("<", 1) || this.atP("::", 1));
+      this.at("str", null, 1) || this.atP("<", 1) || this.atP("::", 1) || this.atP("~", 1));
     let x: Node;
     if (namedRef) {
       const nt = this.next();
@@ -1030,43 +1115,34 @@ export class Parser {
     st.placed.add(x.id);
     if (cur !== null) g.node(cur[0])!.execs.push(new ExecOut(cur[1], x.id));
     let outs = false;
+    if (this.atP("|") || this.atP("->")) {
+      // `Kind(...)|.pin, ...| -> { ... }`: the block of a node's one exec output, which
+      // captures its data outputs for the statements that follow (section 2.3)
+      this.outputBlock(st, x, null, scope);
+      x.flat = false;
+      x.flat_pin = null;
+      return null;
+    }
     while (this.atP(".")) {
       this.next();
       const pt = this.peek();
       const pin = this.pinName("exec output");
       const nt = this.peek();
       if (this.atP("(") && nt.line === pt.line && nt.col === pt.col + pin.length)
-        this.error(`an exec output's block binds names between bars: '.${pin}|name, ...| -> { ... }'`);
+        this.error(`an exec output's block captures pins between bars: '.${pin}|.name, ...| -> { ... }'`);
       if (!(this.atP("|") || this.atP("->") || this.atP("<-") || this.atP("}") || this.at("nl") || this.at("eof"))) {
         const [val, inline] = this.inputValue(`${x.id}.${pin}`, scope);
         x.bindings.push(new Binding(pin, val));
         g.nodes.push(...inline);
       }
-      const names: string[] = [];
-      if (this.atP("|")) {
-        this.next();
-        while (!this.atP("|")) {
-          names.push(this.ident("output or exec input name"));
-          if (this.atP(",")) this.next();
-          else if (!this.atP("|")) this.error("expected ',' or '|'");
-        }
-        this.next();
-      }
-      if (!this.atP("->")) {
-        if (names.length)
-          this.error(`'.${pin}' continues in this block, so it binds no names; write '.${pin}|${names.join(", ")}| -> { ... }'`);
+      if (!(this.atP("|") || this.atP("->"))) {
         if (!this.at("nl") && !this.atP("}"))
           this.error(`expected '-> {' after '.${pin}', or the end of the line to continue from it in this block`);
         x.flat = true;
         x.flat_pin = pin;
         return [x.id, pin];
       }
-      this.next();
-      this.expectP("{");
-      this.skipNl();
-      const bound = new Map(names.map((n) => [n, [x.id, n] as [string, string]]));
-      this.block(st, `${x.id}.${pin}.`, [x.id, pin], [...scope, bound], false, false);
-      this.next();
+      this.outputBlock(st, x, pin, scope);
       outs = true;
     }
     if (outs) {
@@ -1077,28 +1153,125 @@ export class Parser {
     return [x.id, null];
   }
 
-  /** `box {title="...", pos=(x, y), size=(w, h), ...}`: a visual frame (section 2.3). */
-  makeBox(st: Body, props: [string, Lit][], meta: Attr[], tok: Tok): Box {
+  /** `|.pin, .pin as alias, ...|`: the output pins (and other exec inputs) of `x` that a block
+   * captures into `it`, each by its name or its alias. Returns [pin, name, tok][]. */
+  captures(x: Node): [string, string, Tok][] {
+    this.expectP("|");
+    const out: [string, string, Tok][] = [];
+    while (!this.atP("|")) {
+      const t = this.peek();
+      if (this.at("id"))
+        throw new ParseError(`a captured pin is written with its dot, '.${t.value}', since it ` +
+                             `is a pin and not a positional argument`, t.line, t.col);
+      this.expectP(".");
+      const pt = this.peek();
+      const pin = this.pinName("output pin or exec input name");
+      let name = pin;
+      if (this.atKw("as")) {
+        this.next();
+        const at = this.peek();
+        name = this.ident("alias");
+        if (RESERVED.has(name) || name === IT) throw new ParseError(`'${name}' cannot be an alias`, at.line, at.col);
+        x.aliases.set(pin, name);
+      } else if (pin.includes("[")) {
+        throw new ParseError(`'${pin}' is not a name in 'it'; give it an alias, '.${pin} as name'`, pt.line, pt.col);
+      }
+      out.push([pin, name, pt]);
+      if (this.atP(",")) this.next();
+      else if (!this.atP("|")) this.error("expected ',' or '|'");
+    }
+    this.next();
+    return out;
+  }
+
+  /** `[|captures|] -> { ... }` after exec output `pin` of `x` (null: its one output). */
+  outputBlock(st: Body, x: Node, pin: string | null, scope: Scope): void {
+    const caps = this.atP("|") ? this.captures(x) : [];
+    if (!this.atP("->")) {
+      const what = pin !== null ? `.${pin}` : "the node";
+      this.error(`captures go before a block: '${what}|...| -> { ... }'`);
+    }
+    this.next();
+    this.expectP("{");
+    this.skipNl();
+    const seen = itParams(st.g);
+    for (const names of scope) for (const k of names.keys()) seen.add(k);
+    const bound = new Map<string, [string, string]>();
+    for (const [p, name, t] of caps) {
+      if (seen.has(name) || bound.has(name))
+        throw new ParseError(`'it' already holds a pin named '${name}'; give this one an ` +
+                             `alias, '.${p} as ${name}_1'`, t.line, t.col);
+      bound.set(name, [x.id, p]);
+    }
+    const prefix = `${x.id}.${pin ?? "then"}.`;
+    this.block(st, prefix, [x.id, pin], [...scope, bound], false, false);
+    this.next();
+  }
+
+  /** `pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <- "...")`: a presentation
+   * node, which changes how the graph is shown and runs nothing (section 2.3). A Box is a
+   * frame with no list of members: moving it moves the nodes that lie inside it. A Note is
+   * text on the canvas. */
+  presNode(st: Body, meta: Attr[], _tok: Tok): Box {
+    if (!this.atP("~"))
+      this.error("a presentation node needs its metadata block, with its position first: " +
+                 "'pres ~{(x, y), size=(w, h)} Box()'");
+    const mt = this.peek();
+    const [pos, props] = this.metaBlock();
+    const kt = this.peek();
+    const kind = this.ident("presentation node kind, Box or Note");
+    if (kind !== "Box" && kind !== "Note")
+      throw new ParseError(`'${kind}' is no presentation node; 'pres' declares a Box or a Note`, kt.line, kt.col);
+    if (pos === null) throw new ParseError(`a ${kind} needs its position, '~{(x, y), ...} ${kind}(...)'`, mt.line, mt.col);
+    const inputs = this.presInputs(kind, kind === "Note" ? ["message"] : []);
     const d = new Map(props);
-    const pos = d.get("pos") ?? null, size = d.get("size") ?? null, title = d.get("title") ?? null;
-    if (!intPair(pos) || !intPair(size)) throw new ParseError("a box needs pos=(x, y) and size=(w, h)", tok.line, tok.col);
-    const rest = props.filter(([k]) => k !== "pos" && k !== "size" && k !== "title");
-    const b = new Box(`box.${st.boxes}`, Number(pos!.value[0].value), Number(pos!.value[1].value), rest, {
+    const size = d.get("size") ?? null, title = d.get("title") ?? null;
+    if (kind === "Box" && !intPair(size))
+      throw new ParseError("a Box needs its size, '~{(x, y), size=(w, h)} Box()'", mt.line, mt.col);
+    if (kind === "Note" && !inputs.has("message"))
+      throw new ParseError("a Note needs its text, 'Note(.message <- \"...\")'", kt.line, kt.col);
+    if (size !== null && !intPair(size)) throw new ParseError("a size is two integers, size=(w, h)", mt.line, mt.col);
+    const rest = props.filter(([k]) => k !== "size" && k !== "title");
+    const b = new Box(`box.${st.boxes}`, pos[0], pos[1], rest, {
       title: title !== null && title.kind === "string" ? title.value : "",
-      w: Number(size!.value[0].value), h: Number(size!.value[1].value), meta,
+      meta, kind, text: inputs.has("message") ? inputs.get("message")!.value : "",
     });
+    if (size !== null) {
+      b.w = Number(size.value[0].value);
+      b.h = Number(size.value[1].value);
+    } else if (kind === "Note") {
+      b.w = 0;                              // sized to its text
+      b.h = 0;
+    }
     st.boxes += 1;
     return b;
   }
 
-  /** `{key=value, ...}`: a node's or box's attributes, for display only (section 2.3). */
-  attrBlock(): [string, Lit][] {
+  /** `~{(x, y), key=value, ...}`: a node's metadata, for display only (section 2.3). Its first
+   * slot is the position; the rest are attributes. Returns [[x, y] or null, attrs]. */
+  metaBlock(): [[number, number] | null, [string, Lit][]] {
+    this.expectP("~");
     this.expectP("{");
     const out: [string, Lit][] = [];
+    let pos: [number, number] | null = null;
     this.skipNl();
+    if (this.atP("(")) {
+      const pt = this.peek();
+      const v = this.value();
+      if (!intPair(v)) throw new ParseError("a position is two integers, ~{(x, y)}", pt.line, pt.col);
+      pos = [Number(v.value[0].value), Number(v.value[1].value)];
+      this.skipNl();
+      if (this.atP(",")) {
+        this.next();
+        this.skipNl();
+      } else if (!this.atP("}")) this.error("expected ',' or '}'");
+    }
     while (!this.atP("}")) {
       if (!this.at("id")) this.error("expected an attribute, 'name=value'");
+      const kt = this.peek();
       const k = this.qname();
+      if (k === "pos")
+        throw new ParseError("the position is the metadata block's first slot, written without 'pos=': '~{(x, y)}'", kt.line, kt.col);
       this.expectP("=");
       out.push([k, this.value()]);
       const nl = this.skipNl();
@@ -1108,12 +1281,20 @@ export class Parser {
       } else if (!this.atP("}") && !nl) this.error("expected ',' or '}'");
     }
     this.next();
-    return out;
+    return [pos, out];
   }
 
-  /** `Kind [symbol][#<targs>][#name<args>...][{attrs}](inputs)`: a node with the given id,
-   * then the nodes written inline in its inputs. */
+  /** `[~{(x, y), attrs}] Kind [symbol][#<targs>][#name<args>...](inputs)`: a node with the
+   * given id, then the nodes written inline in its inputs. */
   nodeExpr(nid: string, scope: Scope): Node[] {
+    let place: Place | null = null;
+    if (this.atP("~")) {
+      const mt = this.peek();
+      const [pos, props] = this.metaBlock();
+      if (pos === null && props.length)
+        throw new ParseError("a node's metadata block starts with its position, '~{(x, y), ...}'", mt.line, mt.col);
+      if (pos !== null) place = new Place(nid, pos[0], pos[1], props);
+    }
     const kind = this.ident("node kind");
     const n = new Node(nid, kind);
     if (this.at("id")) n.symbol = this.qname();
@@ -1139,19 +1320,8 @@ export class Parser {
       this.next();
       n.attrs.push(new Attr(name, args));
     }
-    if (this.atP("{")) {
-      const at = this.peek();
-      const props = this.attrBlock();
-      const pos = new Map(props).get("pos") ?? null;
-      const rest = props.filter(([k]) => k !== "pos");
-      if (pos === null) {
-        if (rest.length) throw new ParseError("a node's attribute block needs its position, pos=(x, y)", at.line, at.col);
-      } else if (!intPair(pos)) {
-        throw new ParseError("a position is two integers, pos=(x, y)", at.line, at.col);
-      } else {
-        this.body_state!.g.places.push(new Place(nid, Number(pos.value[0].value), Number(pos.value[1].value), rest));
-      }
-    }
+    if (this.atP("{")) this.error(META_HINT);
+    if (place !== null) this.body_state!.g.places.push(place);
     if (!this.atP("(")) {
       let j = this.i;
       while (this.toks[j].kind === "nl") j += 1;
@@ -1180,31 +1350,34 @@ export class Parser {
       }
       n.bindings.push(new Binding(pin, val, cm));
       out.push(...inline);
-      const nl = this.skipNl();
-      if (this.atP(",")) {
-        this.next();
-        this.skipNl();
-      } else if (!this.atP(")") && !nl) this.error("expected ',', a new line or ')' after an input");
+      this.inputSep();
     }
     this.next();
     return out;
   }
 
-  /** The value bound to an input. Returns [value, inline nodes]. */
+  /** The value bound to an input: a literal, an enum value, `it.pin` (an output pin captured
+   * by an enclosing block, or a parameter), a named node's `name` or `name.pin`, or a node
+   * written inline, `[~{...}] Kind(...)[.pin]`, which gets the id `path`. Returns [value,
+   * inline nodes]. */
   inputValue(path: string, scope: Scope): [PinRef | Lit, Node[]] {
     const t = this.peek();
     if (t.kind === "id" && this.atP("::", 1) && this.at("id", null, 2)) return [this.enumValue(), []];
-    if (t.kind === "id" && !RESERVED.has(t.value)) {
-      if (this.atP(".", 1) && this.at("id", null, 2)) {
+    if (t.kind === "id" && t.value === IT && this.atP(".", 1)) {
+      this.next();
+      this.next();
+      return [this.itRef(scope), []];
+    }
+    if (this.atP("~") || (t.kind === "id" && !RESERVED.has(t.value))) {
+      if (t.kind === "id" && this.atP(".", 1) && this.at("id", null, 2)) {
         this.next();
         this.next();
         return [new PinRef(t.value, this.ident("pin name")), []];
       }
-      if (!(this.atP("(", 1) || this.atP("#", 1) || this.atP("{", 1) || this.atP("<", 1) ||
+      if (t.kind === "id" && !(this.atP("(", 1) || this.atP("#", 1) || this.atP("{", 1) || this.atP("<", 1) ||
             this.atP("::", 1) || this.at("id", null, 1) || this.at("str", null, 1))) {
         this.next();
-        const bound = Parser.lookup(scope, t.value);
-        if (bound !== null) return [new PinRef(bound[0], bound[1]), []];
+        this.bareName(t, scope);
         const ref = new PinRef(t.value, null);
         this.body_state!.bare.push([ref, t.value, t]);
         return [ref, []];
@@ -1221,6 +1394,35 @@ export class Parser {
     }
     return [this.literal(), []];
   }
+
+  /** `it.name`, after `it.`: a pin captured by an enclosing block, by its alias or its name,
+   * else a parameter, which is a pin of the graph's Entry (resolved at the end). */
+  itRef(scope: Scope): PinRef {
+    const t = this.peek();
+    const name = this.pinName("captured pin or parameter name");
+    const bound = Parser.lookup(scope, name);
+    if (bound !== null) return new PinRef(bound[0], bound[1]);
+    const ref = new PinRef(IT, name);
+    this.body_state!.its.push([ref, name, t]);
+    return ref;
+  }
+
+  /** A bare name is a named node. A captured pin or a parameter is read through `it`. */
+  bareName(t: Tok, scope: Scope): void {
+    if (t.value === "self") throw new ParseError("'self' is a parameter: read it as 'it.self'", t.line, t.col);
+    if (t.value === IT)
+      throw new ParseError("'it' holds the captured pins and parameters: read one as 'it.name'", t.line, t.col);
+    if (!this.body_state!.named.has(t.value) && Parser.lookup(scope, t.value) !== null)
+      throw new ParseError(`'${t.value}' is a captured pin: read it as 'it.${t.value}'`, t.line, t.col);
+  }
+}
+
+/** The names a graph's parameters have in `it` at its top: its data parameters, and `self` in
+ * an instance method (section 2.3). */
+export function itParams(g: Graph): Set<string> {
+  const out = new Set(g.params.filter((p) => p.type !== "exec").map((p) => p.name));
+  if (g.receiver) out.add("self");
+  return out;
 }
 
 function intPair(v: Lit | null): boolean {

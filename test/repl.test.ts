@@ -42,9 +42,9 @@ describe("repl", () => {
 
   it("adds and replaces declarations", () => {
     const { run } = session();
-    run("@pure\nfunc Twice(x: i32) -> (result: i32) {\n  exec Entry()\n  exec Return(\n    .result <- Mul#<i32>(.a <- x, .b <- 2)\n  )\n}");
+    run("@pure\nfunc Twice(x: i32) -> (result: i32) {\n  exec Entry()\n  exec Return(\n    .result <- Mul#<i32>(.a <- it.x, .b <- 2),\n  )\n}");
     expect(run("Call Twice(.x <- 4)").out).toEqual(["8"]);
-    run("@pure\nfunc Twice(x: i32) -> (result: i32) {\n  exec Entry()\n  exec Return(\n    .result <- Add#<i32>(.a <- x, .b <- x)\n  )\n}");
+    run("@pure\nfunc Twice(x: i32) -> (result: i32) {\n  exec Entry()\n  exec Return(\n    .result <- Add#<i32>(.a <- it.x, .b <- it.x),\n  )\n}");
     expect(run("Call Twice(.x <- 5)").out).toEqual(["10"]);
   });
 

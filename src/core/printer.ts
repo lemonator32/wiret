@@ -14,12 +14,12 @@ import { selfReceiver } from "./parser.js";
 
 export const IND = "  ";
 
-export const PLACE_PROP_ORDER = ["pos", "label", "color", "size", "collapsed", "hidden"];
-export const BOX_PROP_ORDER = ["title", "pos", "size", "color"];
+export const IT = "it";
 const _IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const _NOT_NAMES = new Set(["true", "false", "null", "self"]);
 
-const pk = (nid: string, pin: string) => `${nid}\0${pin}`;
+/** The key of a block: a node and its exec output (null: the block of its one exec output). */
+const pk = (nid: string, pin: string | null) => `${nid}\0${pin ?? ""}`;
 type Scope = Map<string, [string, string]>;
 
 // -- values ----------------------------------------------------------------------
@@ -132,27 +132,34 @@ export function fmtParams(ps: Param[] | null, receiver = false): string {
   return "(" + parts.join(", ") + ")";
 }
 
-/** `{key=value, ...}`: a node's or box's attribute block (section 2.3). */
-export function fmtProps(props: [string, Lit][], order = PLACE_PROP_ORDER): string {
-  const ps = sortedBy(props, ([k]) => {
-    const i = order.indexOf(k);
-    return i < 0 ? order.length : i;
-  });
-  return "{" + ps.map(([k, v]) => `${k}=${fmtLit(v)}`).join(", ") + "}";
+/** `~{(x, y), key=value, ...}`: a node's metadata block (section 2.3), its position first and
+ * its other attributes in alphabetical order. */
+export function fmtMetaBlock(x: number, y: number, props: [string, Lit][]): string {
+  const ps = sortedBy(props, ([k]) => k);
+  return "~{" + [`(${x}, ${y})`, ...ps.map(([k, v]) => `${k}=${fmtLit(v)}`)].join(", ") + "}";
 }
 
 const intLit = (x: number) => new Lit("int", BigInt(x));
 
-export function placeProps(g: Graph, nid: string): [string, Lit][] {
+/** A node's metadata block and the space after it, or "" when it has none. */
+export function placeBlock(g: Graph, nid: string): string {
   const p = g.place(nid);
-  if (p === null) return [];
-  return [["pos", new Lit("tuple", [intLit(p.x), intLit(p.y)])], ...p.props];
+  return p === null ? "" : fmtMetaBlock(p.x, p.y, p.props) + " ";
 }
 
 export function boxProps(b: Box): [string, Lit][] {
-  return [["title", new Lit("string", b.title)],
-          ["pos", new Lit("tuple", [intLit(b.x), intLit(b.y)])],
-          ["size", new Lit("tuple", [intLit(b.w), intLit(b.h)])], ...b.props];
+  const out: [string, Lit][] = [...b.props];
+  if (b.kind === "Box" || b.w || b.h) out.push(["size", new Lit("tuple", [intLit(b.w), intLit(b.h)])]);
+  if (b.title) out.push(["title", new Lit("string", b.title)]);
+  return out;
+}
+
+/** `pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <- "...")`: a presentation
+ * node (section 2.3). */
+export function fmtPres(b: Box, indent: string): string[] {
+  const head = `${indent}pres ${fmtMetaBlock(b.x, b.y, boxProps(b))} ${b.kind}`;
+  if (b.kind === "Note") return [head + "(", `${indent}${IND}.message <- ${fmtString(b.text)},`, `${indent})`];
+  return [head + "()"];
 }
 
 // -- nodes -----------------------------------------------------------------------
@@ -207,7 +214,8 @@ export function nodeDecorators(node: Node): Attr[] {
   return node.attrs.filter((a) => !NODE_GENERICS.includes(a.name));
 }
 
-type Out = [string, Stmt[] | null];
+/** [exec output (null: the block of a node's one exec output), its block] */
+type Out = [string | null, Stmt[] | null];
 
 /** An `exec` statement of the tree: a node and its exec outputs' blocks. A block of null is
  * the flattened last output. */
@@ -223,7 +231,7 @@ export class GotoStmt {
 
 export type Stmt = ExecStmt | GotoStmt;
 type Region = ["exec" | "block", Stmt[]] | ["pure", string];
-type Anc = [string, string][];
+type Anc = [string, string | null][];
 
 /** How a graph's nodes are written (section 2.3). */
 export class GraphNames {
@@ -245,7 +253,10 @@ export class GraphNames {
   named: string[] = [];
   name_of: Map<string, string> | null = null;
   _taken = new Set<string>();
+  /** block key (pk) -> {pin: [node, pin]} it captures */
   bound = new Map<string, Map<string, [string, string]>>();
+  /** block key (pk) -> {name in it: [node, pin]} */
+  itnames = new Map<string, Map<string, [string, string]>>();
   names = new Map<string, string>();
 
   constructor(public g: Graph, public idx: ModuleIndex, sigs: Map<string, Sig> | null = null, public semantic = false) {
@@ -458,7 +469,7 @@ export class GraphNames {
         const wired = new Set(st.outs.map((o) => o[0]));
         for (const p of valued) if (!wired.has(p)) st.outs.push([p, []]);
         const order = new Map(outs.map((p, i) => [p.name, i]));
-        st.outs = sortedBy(st.outs, (o) => order.get(o[0]) ?? order.size);
+        st.outs = sortedBy(st.outs, (o) => order.get(o[0]!) ?? order.size);
         return;
       }
       const nxt = this._follow(edges[0], stmts);
@@ -600,7 +611,7 @@ export class GraphNames {
       const reads = this.reads();
       this.bound = new Map();
       const more = new Set<string>();
-      const bind = (blk: [string, string], name: string, val: [string, string]) => {
+      const bind = (blk: [string, string | null], name: string, val: [string, string]) => {
         const k = pk(blk[0], blk[1]);
         let m = this.bound.get(k);
         if (!m) this.bound.set(k, m = new Map());
@@ -618,30 +629,110 @@ export class GraphNames {
         if (blk === undefined) more.add(st.target);
         else bind(blk, st.tpin, [st.target, st.tpin]);
       }
-      const names = new Set([...nameOf.values(), ...this.params]);
-      for (const [k, bound] of this.bound)
-        if ([...bound.keys()].some((x) => names.has(x))) more.add(k.split("\0")[0]);
-      for (const [anc, x, pin] of reads) {
-        if (nameOf.has(x) || x === this.entry) continue;
-        let inside = false;
-        for (const b of anc) {
-          if (b[0] === x) {
-            inside = true;
-            continue;
-          }
-          const bb = this.bound.get(pk(b[0], b[1]));
-          if (inside && bb && bb.has(pin!) && bb.get(pin!)![0] !== x) more.add(x);
-        }
+      for (const x of [...more]) if (nameOf.has(x)) more.delete(x);
+      if (!more.size) break;
+      // a node with one exec output, read only by the statements after it, opens a block for
+      // that output, `Kind(...)|.pin| -> { ... }`, instead of being named
+      const opened = sortedBy([...more], (x) => this._order(x)).map((x) => this._open(x, reads));
+      if (opened.some((o) => o)) {
+        this._sites();
+        continue;
       }
-      if (![...more].some((x) => !nameOf.has(x))) break;
       for (const x of more) need.add(x);
     }
-    const declaredNames = new Set([...nameOf.values()].filter((v) => !this.named.includes(v)));
-    if (this.entry !== null && !nameOf.has(this.entry) && [...this.params].some((p) => declaredNames.has(p)))
-      this._name(this.entry);
-    else if (this.entry !== null && !nameOf.has(this.entry) && [...this.params].some((p) => this.named.includes(p)))
-      this._name(this.entry);
     for (const [st] of this.goto_sites) if (st.tpin !== null && !nameOf.has(st.target)) st.bound = true;
+    this._aliases();
+  }
+
+  /** [statement list, index] of the `exec` statement of `nid`, or null. */
+  private _locate(nid: string): [Stmt[], number] | null {
+    const find = (stmts: Stmt[]): [Stmt[], number] | null => {
+      for (let k = 0; k < stmts.length; k++) {
+        const st = stmts[k];
+        if (st instanceof GotoStmt) continue;
+        if (st.nid === nid) return [stmts, k];
+        for (const [, blk] of st.outs) {
+          const got = find(blk ?? []);
+          if (got) return got;
+        }
+      }
+      return null;
+    };
+    for (const stmts of [this.top, ...this.regions.filter((r) => r[0] !== "pure").map((r) => r[1] as Stmt[])]) {
+      const got = find(stmts);
+      if (got) return got;
+    }
+    return null;
+  }
+
+  /** Write the statements after `x` in the block of its one exec output, so they can read its
+   * outputs through `it` (section 2.3), when nothing else reads them. */
+  private _open(x: string, reads: [Anc, string, string | null, string][]): boolean {
+    const n = this.nodes.get(x)!, sig = this.sigs.get(x)!;
+    if (x === this.entry || n.named || sig.exec_outs.length > 1 || !sig.data_outs.length) return false;
+    const loc = this._locate(x);
+    if (loc === null) return false;
+    const [stmts, k] = loc;
+    const st = stmts[k] as ExecStmt;
+    if (st.outs.length || k + 1 >= stmts.length) return false;
+    const after = new Set<string>();
+    const collect = (ss: Stmt[]) => {
+      for (const y of ss) {
+        if (y instanceof ExecStmt) {
+          after.add(y.nid);
+          for (const [, blk] of y.outs) collect(blk ?? []);
+        }
+      }
+    };
+    collect(stmts.slice(k + 1));
+    for (const [anc, y, , c] of reads) {
+      if (y !== x || anc.some((b) => b[0] === x)) continue;
+      const r = this.root(c);
+      if (this._declared(r) || !after.has(r)) return false;
+    }
+    for (const [gt, anc] of this.goto_sites)
+      if (gt.target === x && gt.tpin !== null && !anc.some((b) => b[0] === x)) return false;
+    st.outs = [[null, stmts.slice(k + 1)]];
+    stmts.splice(k + 1);
+    return true;
+  }
+
+  /** The name each captured pin has in `it` (section 2.3): its alias, else its own name. A pin
+   * whose name `it` already holds, from an enclosing block or a parameter, gets an alias made
+   * from its name and a number, `index_1`, which is kept on the node. */
+  private _aliases(): void {
+    const g = this.g;
+    const base = new Set(g.params.filter((p) => p.type !== "exec").map((p) => p.name));
+    if (g.receiver) base.add("self");
+    this.itnames = new Map();
+    const visit = (stmts: Stmt[], visible: Set<string>) => {
+      for (const st of stmts) {
+        if (st instanceof GotoStmt) continue;
+        for (const [pin, blk] of st.outs) {
+          if (blk === null) continue;
+          const bound = this.bound.get(pk(st.nid, pin)) ?? new Map<string, [string, string]>();
+          const n = this.nodes.get(st.nid)!, sig = this.sigs.get(st.nid)!;
+          const order = new Map([...sig.data_outs, ...sig.exec_ins].map((q, i) => [q.name, i]));
+          const names = new Map<string, [string, string]>();
+          for (const p of sortedBy([...bound.keys()], (q) => [order.get(q) ?? order.size, q])) {
+            let want: string | null = this.semantic ? null : n.aliases.get(p) ?? null;
+            if (want === null || visible.has(want) || names.has(want) || !_IDENT_RE.test(want)) want = p;
+            if (visible.has(want) || names.has(want) || !_IDENT_RE.test(want)) {
+              const stem = p.replace(/\W/g, "_").replace(/^_+|_+$/g, "");
+              let k = 1;
+              while (visible.has(`${stem}_${k}`) || names.has(`${stem}_${k}`)) k += 1;
+              want = `${stem}_${k}`;
+              if (!this.semantic) n.aliases.set(p, want);
+            }
+            names.set(want, bound.get(p)!);
+          }
+          this.itnames.set(pk(st.nid, pin), names);
+          visit(blk, new Set([...visible, ...names.keys()]));
+        }
+      }
+    };
+    visit(this.top, base);
+    for (const [kind, s] of this.regions) if (kind !== "pure") visit(s as Stmt[], base);
   }
 
   private _order(nid: string): number {
@@ -681,7 +772,7 @@ export class GraphNames {
         if (st instanceof GotoStmt) continue;
         if (!this.names.has(st.nid)) this.names.set(st.nid, `${prefix}${k}`);
         k += 1;
-        for (const [pin, blk] of st.outs) if (blk !== null) block(blk, `${this.names.get(st.nid)}.${pin}.`);
+        for (const [pin, blk] of st.outs) if (blk !== null) block(blk, `${this.names.get(st.nid)}.${pin ?? "then"}.`);
       }
     };
     block(this.top, "");
@@ -691,7 +782,7 @@ export class GraphNames {
       } else if (reg[0] === "exec") {
         const s0 = reg[1][0] as ExecStmt;
         if (!this.names.has(s0.nid)) this.names.set(s0.nid, `~${r}`);
-        for (const [pin, blk] of s0.outs) if (blk !== null) block(blk, `${this.names.get(s0.nid)}.${pin}.`);
+        for (const [pin, blk] of s0.outs) if (blk !== null) block(blk, `${this.names.get(s0.nid)}.${pin ?? "then"}.`);
       } else block(reg[1], `~${r}.`);
     });
     for (const nid of this.nodes.keys()) if (!this.names.has(nid) && !this.parent.has(nid)) this.names.set(nid, nid);
@@ -726,10 +817,21 @@ export class GraphNames {
     return this.named.filter((nid) => this.nodes.has(nid)).map((nid) => this.nodes.get(nid)!);
   }
 
-  boundAt(nid: string, pin: string): Map<string, [string, string]> {
-    return this.bound.get(pk(nid, pin)) ?? new Map();
+  /** {name in it: [node, pin]} that the block of `nid`'s output `pin` captures. */
+  itnamesAt(nid: string, pin: string | null): Map<string, [string, string]> {
+    return this.itnames.get(pk(nid, pin)) ?? new Map();
   }
 }
+
+/** [node, output pin] key -> the name it has in `it`, for every pin a block captures (section
+ * 2.3). The canvas shows an alias beside its pin, and offers to set one. */
+export function capturedPins(g: Graph, idx: ModuleIndex): Map<string, string> {
+  const names = new GraphNames(g, idx);
+  const out = new Map<string, string>();
+  for (const its of names.itnames.values()) for (const [name, [n, p]] of its) out.set(pk(n, p), name);
+  return out;
+}
+export { pk as capturedKey };
 
 /** Whether a wire from a named node is written with its name alone (section 2.3). */
 export function impliedOutput(ref: PinRef, names: GraphNames): boolean {
@@ -745,10 +847,11 @@ export function fmtValue(b: Binding, names: GraphNames | null = null, scope: Sco
   if (!(v instanceof PinRef)) return fmtLit(v);
   if (names === null) return v.pin ? `${v.node}.${v.pin}` : v.node;
   if (!names.nodes.has(v.node)) return !v.pin ? v.node : `${v.node}.${v.pin}`;
-  if (v.node === names.entry && !names.isNamed(v.node)) return v.pin!;
-  const s = scope !== null && v.pin !== null ? scope.get(v.pin) : undefined;
-  if (s !== undefined && s[0] === v.node && s[1] === v.pin) return v.pin!;
-  if (impliedOutput(v, names) && (scope === null || !scope.has(names.name(v.node)))) return names.name(v.node);
+  if (v.node === names.entry && !names.isNamed(v.node)) return `${IT}.${v.pin}`;     // a parameter
+  if (scope !== null)
+    for (const [name, ref] of scope)
+      if (ref[0] === v.node && ref[1] === v.pin) return `${IT}.${name}`;       // captured by a block
+  if (impliedOutput(v, names)) return names.name(v.node);
   return `${names.name(v.node)}.${v.pin}`;
 }
 
@@ -769,7 +872,8 @@ function implicitSelf(node: Node, b: Binding, names: GraphNames): boolean {
     !b.comment.length && !names.isNamed(names.entry!) && selfReceiver(node, names.g, names.idx);
 }
 
-/** `Kind symbol#<targs>{attrs}(`, one `.pin <- value` line per bound input and `)`. */
+/** `~{(x, y), ...} Kind symbol#<targs>(`, one `.pin <- value,` line per bound input and `)`,
+ * or `~{...} Kind()` when no input is bound. */
 export function fmtExpr(node: Node, sig: Sig, indent: string, names: GraphNames | null = null, semantic = false,
                         scope: Scope | null = null): string {
   let bindings = orderedBindings(node, sig);
@@ -777,10 +881,7 @@ export function fmtExpr(node: Node, sig: Sig, indent: string, names: GraphNames 
   bindings = bindings.filter((b) => !valued.has(b.pin));
   if (names !== null) bindings = bindings.filter((b) => !implicitSelf(node, b, names));
   let head = fmtHead(node, names);
-  if (names !== null && !semantic && !names.semantic) {
-    const props = placeProps(names.g, node.id);
-    if (props.length) head += fmtProps(props);
-  }
+  if (names !== null && !semantic && !names.semantic) head = placeBlock(names.g, node.id) + head;
   if (!bindings.length) return head + "()";
   const lines = [head + "("];
   for (const b of bindings) {
@@ -790,7 +891,7 @@ export function fmtExpr(node: Node, sig: Sig, indent: string, names: GraphNames 
     lines.push(...fmtComment(b.comment, indent + IND));
     if (kid !== undefined && b.value instanceof PinRef && b.value.node === kid.id)
       lines.push(...decoratorLines({ meta: kid.meta, attrs: nodeDecorators(kid) }, indent + IND, semantic || names!.semantic));
-    lines.push(`${indent}${IND}.${b.pin} <- ${val}`);
+    lines.push(`${indent}${IND}.${b.pin} <- ${val},`);
   }
   lines.push(`${indent})`);
   return lines.join("\n");
@@ -821,13 +922,11 @@ export function exprValue(g: Graph, names: GraphNames): Binding | null {
   return ret.bindings[0];
 }
 
-function boundList(names: GraphNames, nid: string, pin: string): string {
-  const bound = names.boundAt(nid, pin);
-  if (!bound.size) return "";
-  const sig = names.sigs.get(nid)!;
-  const all = [...sig.data_outs, ...sig.exec_ins];
-  const order = new Map(all.map((p, i) => [p.name, i]));
-  return "|" + sortedBy(bound.keys(), (k) => order.get(k) ?? order.size).join(", ") + "|";
+/** `|.pin, .pin as alias|`: the pins a block captures into `it`, in pin order. */
+function boundList(names: GraphNames, nid: string, pin: string | null): string {
+  const its = names.itnamesAt(nid, pin);
+  if (!its.size) return "";
+  return "|" + [...its].map(([name, [, p]]) => `.${p}` + (name !== p ? ` as ${name}` : "")).join(", ") + "|";
 }
 
 export function fmtStmts(stmts: Stmt[], names: GraphNames, indent: string, scope: Scope, semantic: boolean): string[] {
@@ -835,7 +934,10 @@ export function fmtStmts(stmts: Stmt[], names: GraphNames, indent: string, scope
   for (const st of stmts) {
     if (st instanceof GotoStmt) {
       if (!semantic) lines.push(...fmtComment(st.comment, indent));
-      if (st.bound) lines.push(`${indent}goto ${st.tpin}`);
+      if (st.bound) {
+        const it = [...scope].find(([, v]) => v[0] === st.target && v[1] === st.tpin)?.[0] ?? st.tpin;
+        lines.push(`${indent}goto ${IT}.${it}`);
+      }
       else lines.push(`${indent}goto ${names.name(st.target)}` + (st.tpin ? `.${st.tpin}` : ""));
       continue;
     }
@@ -854,6 +956,14 @@ export function fmtExec(st: ExecStmt, names: GraphNames, indent: string, scope: 
   }
   const valued = new Set(outputValues(sig));
   for (const [pin, blk] of st.outs) {
+    if (pin === null) {         // the block of its one exec output: `Kind(...)|.x| -> {`
+      const inner: Scope = new Map(scope);
+      for (const [k, v] of names.itnamesAt(st.nid, null)) inner.set(k, v);
+      append(lines, `${boundList(names, st.nid, null)} -> {`);
+      lines.push(...fmtStmts(blk ?? [], names, indent + IND, inner, semantic));
+      lines.push(`${indent}}`);
+      continue;
+    }
     let head = `.${pin}`;
     const b = valued.has(pin) ? n.binding(pin) : null;
     if (b !== null) {
@@ -869,7 +979,7 @@ export function fmtExec(st: ExecStmt, names: GraphNames, indent: string, scope: 
       continue;
     }
     const inner: Scope = new Map(scope);
-    for (const [k, v] of names.boundAt(st.nid, pin)) inner.set(k, v);
+    for (const [k, v] of names.itnamesAt(st.nid, pin)) inner.set(k, v);
     append(lines, `${head}${boundList(names, st.nid, pin)} -> {`);
     lines.push(...fmtStmts(blk, names, indent + IND, inner, semantic));
     lines.push(`${indent}}`);
@@ -909,7 +1019,7 @@ export function fmtGraph(g: Graph, idx: ModuleIndex, indent = "", semantic = fal
     const bx: string[] = [];
     for (const b of g.boxes) {
       bx.push(...fmtMeta(b.meta, inner));
-      bx.push(`${inner}box ${fmtProps(boxProps(b), BOX_PROP_ORDER)}`);
+      bx.push(...fmtPres(b, inner));
     }
     groups.push(bx);
   }

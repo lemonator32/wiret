@@ -21,6 +21,11 @@ def edit_requests(m):
     idx = ModuleIndex(m)
     for g in m.graphs():
         yield g.name, "menu", {"kind": "canvas", "x": 0, "y": 0}
+        yield g.name, "edit", {"op": "add_text_note", "x": 10, "y": 20, "text": "a text note"}
+        for b in g.boxes:
+            yield g.name, "menu", {"kind": "box", "box": b.id}
+            yield g.name, "edit", {"op": "note_text", "box": b.id, "text": "new text"}
+            yield g.name, "edit", {"op": "move", "moves": [[b.id, b.x + 30, b.y + 40]]}
         for n in g.nodes:
             sig = signature(n, g, idx)
             yield g.name, "menu", {"kind": "node", "node": n.id}
@@ -45,6 +50,8 @@ def edit_requests(m):
                 yield g.name, "menu", {"kind": "pin", "node": n.id, "dir": "out", "pin": p.name}
                 yield g.name, "edit", {"op": "disconnect", "node": n.id, "dir": "out", "pin": p.name}
                 yield g.name, "edit", {"op": "remove_pin", "node": n.id, "pin": p.name}
+                for text in ("row", "", "it"):
+                    yield g.name, "edit", {"op": "alias", "node": n.id, "pin": p.name, "text": text}
 
 
 def edit_cases(text, m):

@@ -93,6 +93,9 @@ export class Node {
   flat: boolean | null = null;
   /** the exec output written flattened, when `flat` is true */
   flat_pin: string | null = null;
+  /** output pin -> the name a block captures it under, `.each|.index as row|` (section 2.3).
+   * Kept for the pins a block captures; the printer drops the others */
+  aliases = new Map<string, string>();
 
   constructor(public id: string, public kind: string, public symbol: string | null = null,
               public targs: string[] = [], public bindings: Binding[] = [], public execs: ExecOut[] = [],
@@ -134,21 +137,30 @@ export class Place {
   }
 }
 
-/** `box {title="...", pos=(x, y), size=(w, h), ...}`: a frame drawn behind nodes. Its `id`
- * is its place among the graph's boxes, for the editor. */
+/** A presentation node, `pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <-
+ * "...")` (section 2.3): it changes how the graph is shown and runs nothing. A Box is a frame
+ * drawn behind nodes, with no name and no member list; moving it moves the nodes inside it. A
+ * Note is text on the canvas (`w`, `h` 0: sized to its text). Its `id` is its place among the
+ * graph's presentation nodes, for the editor. */
 export class Box extends Place {
   title: string;
   w: number;
   h: number;
   meta: Attr[];
+  /** Box | Note */
+  kind: string;
+  /** a Note's `.message` */
+  text: string;
 
   constructor(id: string, x: number, y: number, props: [string, Lit][] = [],
-              opts: { title?: string; w?: number; h?: number; meta?: Attr[] } = {}) {
+              opts: { title?: string; w?: number; h?: number; meta?: Attr[]; kind?: string; text?: string } = {}) {
     super(id, x, y, props);
     this.title = opts.title ?? "";
     this.w = opts.w ?? 200;
     this.h = opts.h ?? 120;
     this.meta = opts.meta ?? [];
+    this.kind = opts.kind ?? "Box";
+    this.text = opts.text ?? "";
   }
 }
 
@@ -206,8 +218,21 @@ export class Graph {
     return null;
   }
 
+  /** The locals a function's parameters and results are (section 2.3): `GetLocal x()` reads
+   * the current value of parameter `x`, which `SetLocal x(...)` changes, while `it.x` is
+   * always the value passed in. A macro's inputs and results are not locals. */
+  argLocals(): Local[] {
+    if (this.kind === "macro") return [];
+    return [...this.params, ...this.result_list].filter((p) => p.type !== "exec").map((p) => new Local(p.name, p.type));
+  }
+
+  /** Its declared locals and the locals its parameters and results are. */
+  allLocals(): Local[] {
+    return [...this.locals, ...this.argLocals()];
+  }
+
   local(name: string): Local | null {
-    for (const l of this.locals) if (l.name === name) return l;
+    for (const l of this.allLocals()) if (l.name === name) return l;
     return null;
   }
 

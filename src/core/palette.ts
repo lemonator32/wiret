@@ -261,7 +261,7 @@ export function items(g: Graph, idx: ModuleIndex): Item[] {
         out.push(item("Convert", `Convert#<${f}, ${t}> (to ${to})`, "Math", null, [f, t]));
       }
   out.push(item("Format", 'Format "{value}" (text from a template)', "Text", "{value}"));
-  for (const l of sortedBy(g.locals, (l) => l.name)) {
+  for (const l of sortedBy(g.allLocals(), (l) => l.name)) {
     out.push(item("GetLocal", `Get ${l.name}`, "Variables", l.name));
     out.push(item("SetLocal", `Set ${l.name}`, "Variables", l.name));
   }
@@ -321,7 +321,7 @@ export function items(g: Graph, idx: ModuleIndex): Item[] {
     out.push(item("ArrayGet", `ArrayGet#<${t}>`, "Arrays", null, [t]));
     out.push(item("ArrayLength", `ArrayLength#<${t}>`, "Arrays", null, [t]));
   }
-  let places: [string, string][] = [...g.locals.map((l) => [l.name, l.type] as [string, string]),
+  let places: [string, string][] = [...g.allLocals().map((l) => [l.name, l.type] as [string, string]),
     ...[...idx.vars.values()].map((v) => [v.name, v.type] as [string, string])];
   for (const c of sortedBy(idx.classes.keys()))
     for (const [owner, f] of idx.classFields(c)) if (owner === c) places.push([`${c}.${f.name}`, f.type]);

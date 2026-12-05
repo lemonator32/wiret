@@ -93,7 +93,7 @@ export class Session {
     if (body.length) body.push("");
     body.push("  exec Entry()");
     const blocks = [...st.stmts];
-    if (result) blocks.push(`exec Return(\n  .value <- ${indent(result[1], "  ").trimStart()}\n)`);
+    if (result) blocks.push(`exec Return(\n  .value <- ${indent(result[1], "  ").trimStart()},\n)`);
     if (blocks.length) {
       const parts = blocks.map((b, i) => `${i ? "}" : ""}.then[${i}] -> {\n${indent(b, "    ")}\n  `);
       body.push(`  exec Sequence#count<${blocks.length}>()${parts.join("")}}`);
@@ -162,7 +162,7 @@ export class Session {
   private assign(name: string, rhs: string): void {
     const expr = this.sugar(rhs);
     const st = this.s;
-    const set = (kind: string) => `exec ${kind} ${name}(\n  .value <- ${indent(expr, "  ").trimStart()}\n)`;
+    const set = (kind: string) => `exec ${kind} ${name}(\n  .value <- ${indent(expr, "  ").trimStart()},\n)`;
     if (this.localNames().includes(name)) return void this.attempt({ ...st, stmts: [...st.stmts, set("SetLocal")] });
     if (this.varNames().includes(name)) return void this.attempt({ ...st, stmts: [...st.stmts, set("SetVar")] });
     const [type] = this.typeOf(expr);

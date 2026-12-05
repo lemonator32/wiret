@@ -21,58 +21,58 @@ struct Pet {
 func Main() {
   local pet: Pet
 
-  exec Entry{pos=(0, 0)}()
-  exec SetLocal pet{pos=(200, 0)}(
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0)} SetLocal pet(
     @note("Make Pet builds a Pet from its fields. mood is not wired, so it takes its default, Mood.Happy.")
-    .value <- MakeStruct Pet{pos=(-105, 81)}(
-      .name <- "Rex"
-    )
+    .value <- ~{(-105, 81)} MakeStruct Pet(
+      .name <- "Rex",
+    ),
   )
-  exec Call Show{pos=(420, 0)}(
-    .p <- GetLocal pet{pos=(193, 106)}()
+  exec ~{(420, 0)} Call Show(
+    .p <- ~{(193, 106)} GetLocal pet(),
   )
-  exec SetLocal pet{pos=(640, 0)}(
+  exec ~{(640, 0)} SetLocal pet(
     @note("WithField makes a copy of the pet with one field changed. Structs never change in place, so the copy is stored back in pet.")
-    .value <- WithField Pet.mood{pos=(365, 187)}(
-      .obj <- GetLocal pet{pos=(201, 187)}()
-      .value <- Mood::Hungry
-    )
+    .value <- ~{(365, 187)} WithField Pet.mood(
+      .obj <- ~{(201, 187)} GetLocal pet(),
+      .value <- Mood::Hungry,
+    ),
   )
-  exec Call Show{pos=(860, 0)}(
-    .p <- GetLocal pet{pos=(653, 116)}()
+  exec ~{(860, 0)} Call Show(
+    .p <- ~{(653, 116)} GetLocal pet(),
   )
 }
 
 @note("Show prints one line about a pet. Break Pet splits the pet into its fields, and the Switch picks a line by its mood.")
 func Show(p: Pet) {
-  node parts = BreakStruct Pet{pos=(205, 90)}(
-    .obj <- p
+  node parts = ~{(205, 90)} BreakStruct Pet(
+    .obj <- it.p,
   )
 
-  exec Entry{pos=(0, 0)}()
+  exec ~{(0, 0)} Entry()
   @note("A Switch on an enum has one path per case. Anything not listed, here Sleepy, follows default.")
-  exec Switch#<Mood>#cases<2>{pos=(444, 0)}(
-    .value <- parts.mood
+  exec ~{(444, 0)} Switch#<Mood>#cases<2>(
+    .value <- parts.mood,
   ).case[0] Mood::Happy -> {
-    exec Call host.Log{pos=(752, -118)}(
-      .message <- Call std.string.Concat{pos=(451, -98)}(
-        .a <- parts.name
-        .b <- " is happy."
-      )
+    exec ~{(752, -118)} Call host.Log(
+      .message <- ~{(451, -98)} Call std.string.Concat(
+        .a <- parts.name,
+        .b <- " is happy.",
+      ),
     )
   }.case[1] Mood::Hungry -> {
-    exec Call host.Log{pos=(1165, 60)}(
-      .message <- Call std.string.Concat{pos=(436, 326)}(
-        .a <- parts.name
-        .b <- " is hungry."
-      )
+    exec ~{(1165, 60)} Call host.Log(
+      .message <- ~{(436, 326)} Call std.string.Concat(
+        .a <- parts.name,
+        .b <- " is hungry.",
+      ),
     )
   }.default -> {
-    exec Call host.Log{pos=(724, 210)}(
-      .message <- Call std.string.Concat{pos=(438, 230)}(
-        .a <- parts.name
-        .b <- " is sleepy."
-      )
+    exec ~{(724, 210)} Call host.Log(
+      .message <- ~{(438, 230)} Call std.string.Concat(
+        .a <- parts.name,
+        .b <- " is sleepy.",
+      ),
     )
   }
 }

@@ -102,7 +102,10 @@ export function valueOf(_m: Module, g: Graph, text: unknown): PinRef | Lit {
   const s = String(text).trim();
   const i = s.lastIndexOf(".");
   const node = i < 0 ? "" : s.slice(0, i), pin = i < 0 ? s : s.slice(i + 1);
-  if (node && /^[A-Za-z_]\w*$/.test(pin) && (g.node(node) !== null || /^[A-Za-z_]\w*(\.\w+)*$/.test(node))) return new PinRef(node, pin);
+  const entry = g.nodes.find((n) => n.kind === "Entry")?.id ?? null;
+  // `it.x`: a parameter, a pin of Entry (section 2.3)
+  if (node === "it" && entry !== null && /^[A-Za-z_]\w*$/.test(pin)) return new PinRef(entry, pin);
+  if (node &&/^[A-Za-z_]\w*$/.test(pin) && (g.node(node) !== null || /^[A-Za-z_]\w*(\.\w+)*$/.test(node))) return new PinRef(node, pin);
   const p = new Parser(s);
   p.skipNl();
   let lit: Lit;

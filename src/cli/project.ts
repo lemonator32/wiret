@@ -81,7 +81,7 @@ extern func host.Log(message: string) -> ()
 func Main() {
   exec Entry()
   exec Call host.Log(
-    .message <- "Hello from ${mod}!"
+    .message <- "Hello from ${mod}!",
   )
 }
 `;

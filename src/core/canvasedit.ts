@@ -10,7 +10,7 @@ import { GraphInfo } from "./checker.js";
 import { typeWords } from "./explain.js";
 import { Attr, Box, Graph, Lit, Local, Node, PinRef, setNoteText } from "./model.js";
 import { ParseError, parseLiteral, RESERVED } from "./parser.js";
-import { fmtLit, fmtString } from "./printer.js";
+import { capturedKey, capturedPins, fmtLit, fmtString } from "./printer.js";
 import {
   canConvert, COUNTED_PINS, enumValues, flattenablePin, indexedName, isFlat, litFits, ModuleIndex, pinCount, pinIndex, PRIM_TYPES,
   typeOk,
@@ -220,10 +220,38 @@ export function makeForPin(g: Graph, nid: string, pin: string, ty: string, geom:
 /** Name a node, or rename a named one; every wire follows. */
 export function renameNode(g: Graph, nid: string, nu: string): string | null {
   if (!nu || nu === nid) return null;
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nu) || RESERVED.has(nu) || nu === "self") throw new Refused("Not a valid name.");
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nu) || RESERVED.has(nu) || nu === "self" || nu === "it") throw new Refused("Not a valid name.");
   if (g.node(nu) || g.box(nu)) throw new Refused(`'${nu}' is already used in this graph (E0102).`);
   ops.renameNode(g, nid, nu);
   return `Renamed ${nid} to ${nu}`;
+}
+
+/** The name an output pin has in `it`, where a block captures it (section 2.3), or null when
+ * no block does: only a captured pin can have an alias. */
+export function capturedName(g: Graph, idx: ModuleIndex, nid: string, pin: string): string | null {
+  return capturedPins(g, idx).get(capturedKey(nid, pin)) ?? null;
+}
+
+/** Give a captured output pin an alias, `.pin as alias`, or take it away (empty text), so
+ * `it.alias` reads it. A name `it` already holds there is refused. */
+export function setAlias(g: Graph, idx: ModuleIndex, nid: string, pin: string, text: string): string | null {
+  const n = g.node(nid);
+  const old = capturedName(g, idx, nid, pin);
+  if (n === null || old === null) throw new Refused(`'${pin}' is not read through 'it', so it has no alias.`);
+  const nu = text.trim();
+  if (nu === old || (!nu && old === pin && !n.aliases.has(pin))) return null;
+  if (nu && (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nu) || RESERVED.has(nu) || nu === "self" || nu === "it"))
+    throw new Refused("Not a valid name.");
+  const before = new Map(n.aliases);
+  if (nu && nu !== pin) n.aliases.set(pin, nu);
+  else n.aliases.delete(pin);
+  const got = capturedName(g, idx, nid, pin);
+  if (nu && got !== nu) {
+    n.aliases = before;
+    throw new Refused(`'it' already holds a pin named '${nu}' there.`);
+  }
+  if (!nu && got !== pin) return `'${pin}' of ${nid} is read as it.${got}: 'it' already holds '${pin}' there`;
+  return `${nid}.${pin} is read as it.${got}`;
 }
 
 function placeOf(g: Graph, nid: string, remembered: Remembered) {
@@ -371,6 +399,22 @@ export function editNote(g: Graph, k: string, text: string): string | null {
 export function deleteNote(g: Graph, k: string): string {
   ops.deleteNote(g, k);
   return "Deleted note";
+}
+
+/** A `pres Note` at (x, y): text on the canvas, attached to nothing (section 2.3). */
+export function addTextNote(g: Graph, x: number, y: number, text: string | null): string | null {
+  if (!text) return null;
+  const bid = `box.${g.boxes.length}`;
+  g.boxes.push(new Box(bid, Math.trunc(x), Math.trunc(y), [], { w: 0, h: 0, kind: "Note", text }));
+  return `Added note ${bid}`;
+}
+
+/** Change a `pres Note`'s text. */
+export function setTextNote(g: Graph, bid: string, text: string | null): string | null {
+  const b = g.box(bid);
+  if (b === null || b.kind !== "Note" || !text || text === b.text) return null;
+  b.text = text;
+  return `Changed the text of ${bid}`;
 }
 
 /** A box at (x, y) titled `title`, drawn around the selected node (`member`) if there is one. */

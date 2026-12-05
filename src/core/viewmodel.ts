@@ -4,7 +4,7 @@ import { typeWords } from "./explain.js";
 import { describe } from "./palette.js";
 import { Graph, Lit, Module, Node, noteDetached, noteText, PinRef } from "./model.js";
 import { noteKey } from "./ops.js";
-import { fmtLit } from "./printer.js";
+import { capturedKey, capturedPins, fmtLit } from "./printer.js";
 import {
   COUNTED_PINS, countedSide, flattenablePin, FLOAT_TYPES, INT_RANGES, INT_TYPES, isFlat, ModuleIndex, outputValues, Pin, pinCount,
   pinIndex, removablePin, Sig,
@@ -24,6 +24,16 @@ export const HEADER_COLORS: Record<string, string> = {
 export const ENTRY_RETURN_COLOR = "#a93226";
 export const DISABLED_COLOR = "#4d4d4d";
 export const BOX_COLOR = "#7f8c8d";
+/** a `pres Note`: text on the canvas, on a sticky-note colour */
+export const NOTE_COLOR = "#E5C07B";
+
+/** [node, output pin] key -> its alias, for each captured pin read through `it` under another
+ * name (`.index as row`, section 2.3). The canvas writes it beside the pin, outside the node. */
+export function pinAliases(g: Graph, idx: ModuleIndex): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [k, name] of capturedPins(g, idx)) if (name !== k.split("\0")[1]) out.set(k, name);
+  return out;
+}
 
 export function typeColor(ty: string, idx: ModuleIndex | null = null): string {
   if (idx !== null && idx.structs.has(ty)) return "#5dade2";
@@ -329,6 +339,7 @@ export function graphJson(g: Graph, info: GraphInfo, idx: ModuleIndex, diags: Di
                           module: Module | null = null) {
   const pos = positions(g, info, remembered);
   const targets = execTargets(g), used = usedOutputs(g, info);
+  const aliases = pinAliases(g, idx);
   const marks = new Map<string, string>();
   for (const d of diags) if (d.graph === g.name && d.top_node && marks.get(d.top_node) !== "error") marks.set(d.top_node, d.severity);
   const nodes: any[] = [], wires: any[] = [];
@@ -349,6 +360,7 @@ export function graphJson(g: Graph, info: GraphInfo, idx: ModuleIndex, diags: Di
       outs: [...sig.exec_outs, ...sig.data_outs].map((p) => ({
         name: p.name, exec: p.is_exec, type: pinType(p.type), color: typeColor(p.type, idx), label: outputLabel(sig, p),
         filled: used.has(pk(n.id, p.name)), removable: canRemove(n, p.name, "out"),
+        alias: aliases.get(capturedKey(n.id, p.name)) ?? null,
       })),
       ...layout(n, sig),
     });
@@ -368,7 +380,8 @@ export function graphJson(g: Graph, info: GraphInfo, idx: ModuleIndex, diags: Di
   }));
   const boxes = g.boxes.map((b) => {
     const c = b.prop("color");
-    return { id: b.id, title: b.title, x: b.x, y: b.y, w: b.w, h: b.h, color: c !== null && c.kind === "string" ? c.value : BOX_COLOR };
+    return { id: b.id, kind: b.kind, title: b.title, text: b.text, x: b.x, y: b.y, w: b.w, h: b.h,
+             color: c !== null && c.kind === "string" ? c.value : (b.kind === "Note" ? NOTE_COLOR : BOX_COLOR) };
   });
   return { name: g.name, kind: g.kind, nodes, wires, notes: notesOut, boxes };
 }

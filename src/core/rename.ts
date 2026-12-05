@@ -205,6 +205,15 @@ function renameSignaturePin(m: Module, g: Item | null, e: Element, old: string, 
   p.name = nu;
   if (!(g instanceof Graph)) return out;
   const isExec = p.type === "exec";
+  if (g.kind !== "macro" && !isExec) {
+    // a function's parameters and results are its locals too (section 2.3)
+    for (const n of g.nodes) {
+      if (n.symbol === old && (n.kind === "GetLocal" || n.kind === "SetLocal" || isPlace(n))) {
+        n.symbol = nu;
+        out.push(`${g.name}.${n.id}`);
+      }
+    }
+  }
   if (e.kind === "param") {
     const entries = new Set(g.nodes.filter((n) => n.kind === "Entry").map((n) => n.id));
     out.push(...(isExec ? renameExecs(g, entries, old, nu) : renameRefs(g, entries, old, nu)));

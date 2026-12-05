@@ -31,6 +31,8 @@ export function isName(line: string, start: number, end: number): boolean {
   const before = line.slice(0, start), after = line.slice(end);
   const word = line.slice(start, end);
   const rest = after.replace(/^\s+/, "");
+  if (word === "it" && after.startsWith(".") && !before.endsWith(".")) return false;   // `it.index`
+  if (word === "as" && before.includes("|")) return false;                             // `|.index as row|`
   if (after.startsWith(".") || after.startsWith("(") || (rest.startsWith(":") && !rest.startsWith("::")) || rest.startsWith("="))
     return true;
   if (LEAD.test(before)) return false;
@@ -43,10 +45,46 @@ export function isName(line: string, start: number, end: number): boolean {
 export function spans(line: string): [number, number, Tag][] {
   const out: [number, number, Tag][] = [];
   for (const m of line.matchAll(new RegExp(TOKEN, "g"))) {
-    let tag = tagOf(m[0]);
+    let tag = m[0] === "as" ? "kw" : tagOf(m[0]);
     const s = m.index!, e = s + m[0].length;
     if (tag === "kw" && isName(line, s, e)) tag = null;
     if (tag) out.push([s, e, tag]);
+  }
+  return out;
+}
+
+/** [tilde, start, end] for each metadata block `~{...}` on a line (section 2.3): the column of
+ * its `~`, and its `{...}` from `start` up to `end` (exclusive). An editor can fold them.
+ * Braces in strings, and anything after `//`, do not count. */
+export function metaBlocks(line: string): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  const n = line.length;
+  let j = 0;
+  while (j < n) {
+    const c = line[j];
+    if (c === "/" && line[j + 1] === "/") break;
+    if (c === '"') {
+      j += 1;
+      while (j < n && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
+    } else if (c === "~" && line[j + 1] === "{") {
+      let k = j + 1, depth = 0;
+      while (k < n) {
+        const d = line[k];
+        if (d === '"') {
+          k += 1;
+          while (k < n && line[k] !== '"') k += line[k] === "\\" ? 2 : 1;
+        } else if (d === "{") depth += 1;
+        else if (d === "}") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        k += 1;
+      }
+      if (k >= n) break;
+      out.push([j, j + 1, k + 1]);
+      j = k;
+    }
+    j += 1;
   }
   return out;
 }

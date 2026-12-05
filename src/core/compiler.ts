@@ -538,6 +538,8 @@ export class FuncLowerer {
   local_types: string[] = [];
   local_index = new Map<string, number>();
   local_defaults: [string, Lit][] = [];
+  /** [local name, parameter slot]: set at Entry */
+  local_copies: [string, string][] = [];
   pin_map = new Map<number, [string, string]>();
   nparams: number;
   ir = new Map<string, IRNode>();
@@ -554,11 +556,14 @@ export class FuncLowerer {
 
   constructor(public c: Compiler, public g: Graph) {
     const entryId = g.nodes.find((n) => n.kind === "Entry")?.id ?? "entry";
-    const params: [string, string][] = [...(g.receiver ? [["self", g.receiver] as [string, string]] : []),
-      ...g.params.map((p) => [p.name, p.type] as [string, string])];
-    for (const [name, ty] of params) {
-      this.addLocal(name, ty);
-      this.pin_map.set(this.local_index.get(name)!, [entryId, name]);
+    // a parameter's slot holds the value passed in, `it.x`; the local `x` (section 2.3) is a
+    // slot of its own, made only when the graph reads or sets it
+    const params: [string, string, string][] = [
+      ...(g.receiver ? [["self", "self", g.receiver] as [string, string, string]] : []),
+      ...g.params.map((p) => [`it.${p.name}`, p.name, p.type] as [string, string, string])];
+    for (const [slot, name, ty] of params) {
+      this.addLocal(slot, ty);
+      this.pin_map.set(this.local_index.get(slot)!, [entryId, name]);
     }
     this.nparams = params.length;
   }
@@ -589,11 +594,21 @@ export class FuncLowerer {
   expandAll(): void {
     const g = this.g;
     const ctx = new Ctx(g, "", null, this.sigsFor(g));
-    for (const p of g.params) ctx.params.set(p.name, p.name);
+    for (const p of g.params) ctx.params.set(p.name, `it.${p.name}`);
     if (g.receiver) ctx.params.set("self", "self");
     for (const l of sortedBy(g.locals, (l) => l.name)) {
       ctx.locals.set(l.name, l.name);
       this.addLocal(l.name, l.type, l.default_);
+    }
+    // the locals its parameters and results are, where the graph uses them by name
+    const used = new Set(g.nodes.filter((n) => n.kind === "GetLocal" || n.kind === "SetLocal" || PLACE_MUTATORS.has(n.kind))
+      .map((n) => n.symbol));
+    for (const l of sortedBy(g.argLocals(), (l) => l.name)) {
+      if (used.has(l.name) && !ctx.locals.has(l.name)) {
+        ctx.locals.set(l.name, l.name);
+        this.addLocal(l.name, l.type);
+        if (ctx.params.has(l.name)) this.local_copies.push([l.name, ctx.params.get(l.name)!]);
+      }
     }
     for (const s of sortedBy(g.states, (s) => s.name)) ctx.states.set(s.name, this.stateSlot(null, s));
     this.expand(ctx);
@@ -697,6 +712,11 @@ export class FuncLowerer {
         let ins = sig.data_ins;
         if (n.kind === "Switch") ins = ins.filter((p) => p.name === "value" || n.binding(p.name) !== null);
         ir.inputs = ins.map((p) => [p.name, p.type, this.src(ctx, n, p)]);
+        if (n.kind === "Return" && ctx.mpath === null) {
+          // a result left unbound returns its local's last value (section 2.3)
+          ir.inputs = ir.inputs.map(([name, ty, s]) =>
+            [name, ty, n.binding(name) === null && ctx.locals.has(name) ? new Src("local", ctx.locals.get(name)!, null, ty) : s]);
+        }
         ir.execs = sig.exec_outs.map((p) => [p.name, this.outTarget(ctx, n, p.name)]);
       }
       if (n.kind === "GetLocal" || n.kind === "SetLocal") ir.extra.local = ctx.locals.get(n.symbol!);
@@ -1004,6 +1024,10 @@ export class FuncLowerer {
       for (const [name, lit] of this.local_defaults) {
         const ty = this.local_types[this.li(name)];
         this.emitConst(lit, ty);
+        this.E("local.set", this.li(name));
+      }
+      for (const [name, slot] of this.local_copies) {
+        this.E("local.get", this.li(slot));
         this.E("local.set", this.li(name));
       }
       this.ready(n);
