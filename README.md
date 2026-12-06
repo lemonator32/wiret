@@ -147,7 +147,7 @@ The bytecode runtime is Rust (see [The runtime](#the-runtime-rust)), so every ta
 rustup target add wasm32-unknown-unknown
 npm install
 npm run dev                  # the editor at http://localhost:5173
-npm test                     # the parity tests
+npm test                     # the tests
 npm run build                # the static site, in dist/
 npm run wiret -- run content/examples/demo.wiret Main
 npm run cli                  # bundle the command line into cli/ (npm publish does this too)
@@ -171,7 +171,8 @@ src/core/      the language: parser, printer, checker, compiler, verifier, and t
                editor's model (viewmodel, canvasedit, palette, webapi). No DOM, no Node APIs.
                vm.ts and runtime.ts load the Rust runtime as WebAssembly.
 src/web/       the page: graphview.ts (the canvas), debugger.ts (steps a recorded run),
-               syntax.ts (highlighting), main.ts (the page), host.ts (file open/save),
+               syntax.ts (highlighting), fold.ts (folding ~{...} blocks in the Source pane),
+               main.ts (the page), host.ts (file open/save),
                nativevm.ts (the desktop app's native runtime, over Tauri IPC)
 src/cli/       wiret on Node: the commands (wiret.ts), the REPL (repl.ts), new/init/explain
                (project.ts), file system, git, the merge driver
@@ -180,10 +181,12 @@ src-tauri/     the desktop shell: a window, native file dialogs, file access and
                and the runtime as Tauri commands (src/runtime.rs)
 content/       the std library, lessons and examples, embedded into the build by
                scripts/embed.mjs (src/core/content.gen.ts, made before dev/build/test)
-test/          parity tests, and test/golden/: what the Python prototype produces
+test/          parity tests, and test/golden/: what the Python prototype produces; tests of
+               the REPL, wiret new/explain and Source pane folding
 ```
 
-`src/core/*.ts` mirror `prototype/wiret/*.py` module for module; [`PORTING.md`](PORTING.md)
+`src/core/*.ts` mirror the prototype's `prototype/wiret/*.py` module for module (the prototype
+now lives upstream, in [lcosti20/wiret](https://github.com/lcosti20/wiret)); [`PORTING.md`](PORTING.md)
 says how Python's semantics map onto TypeScript's (64-bit integers are `bigint`, Python's
 float `repr` and `%g`, code-point string comparison, `difflib`, `decimal`).
 
@@ -215,12 +218,18 @@ The page is identical in both; only [`src/web/host.ts`](src/web/host.ts) differs
   desktop editor did. A `.wiret` file given on the command line, or opened from the file
   manager (the installer registers the extension), opens at start.
 
+In both, the Source pane folds each node's metadata block, `~{(x, y), ...}`, to its `~`, so
+the program reads without positions and labels. Click a `~` to open or close its line; the line
+being typed on and a line with a parse error stay open, and the toolbar's **Fold ~{...}**
+checkbox turns folding off. Edits made to the folded text go to the matching place in the
+source.
+
 The Tauri capability file ([`src-tauri/capabilities/default.json`](src-tauri/capabilities/default.json))
 gives the page only the dialogs, and reading, writing and watching files the user picked.
 
 ### Tests
 
-`npm test` runs the parity tests in `test/`. Each compares the TypeScript with fixtures that
+`npm test` runs the tests in `test/`. The parity tests compare the TypeScript with fixtures that
 the Python prototype wrote (`test/golden/*.json`):
 
 | Test | Checks, for every lesson and example |
@@ -231,7 +240,13 @@ the Python prototype wrote (`test/golden/*.json`):
 | `webapi.test.ts` | the graph view data and the debugger's recording |
 | `edits.test.ts` | every canvas edit, context menu and value prompt on every node and pin |
 
-After changing the prototype, write the fixtures again with `npm run golden` (needs Python 3.10+).
+The other tests need no fixtures: `repl.test.ts` (the REPL), `project.test.ts` (`wiret new`
+and `wiret explain`) and `fold.test.ts` (folding metadata blocks in the Source pane, and
+mapping edits made to the folded text back onto the source).
+
+After the prototype changes, write the fixtures again with `npm run golden`. It needs
+Python 3.10+ and the prototype's `wiret` package in `prototype/` (copy `prototype/` from
+upstream; it is not tracked here). The current fixtures come from upstream at `d78d5fc`.
 
 `wiret` was also compared with `prototype/wiretc.py` command by command (check, fmt, build,
 dis, verify, run, replay, caps, hash, view, schema, diff, merge, edit).

@@ -12,8 +12,16 @@
 | `wiret ids --check base..head` | Fail if a commit deleted an element whose id is not in `wiret.ids`, or reused a retired id (`E0140`). |
 | `wiret merge base ours theirs` | Git merge driver. Line-merges, then re-validates (duplicate bindings, dangling ids). |
 | `wiret verify out.wbc` | Run only the verifier. |
-| wiret check --json file.wiret | Structured diagnostics, one JSON record per line (section 4.7). |
-| wiret run file.wiret Func args... | Compile with `--export-all` and run any function, event or method on the reference VM with the standard natives, for tests and quick experiments. |
+| `wiret check --json file.wiret` | Structured diagnostics, one JSON record per line (section 4.7). |
+| `wiret run file.wiret Func args...` | Compile with `--export-all` and run any function, event or method on the reference VM with the standard natives, for tests and quick experiments. `--deterministic --record log.json` records the input log (section 4.10). |
+| `wiret replay file.wiret log.json` | Rerun a recorded deterministic run and fail if anything differs. |
+| `wiret repl` | An interactive session: each input runs in a virtual `Main`, an expression prints its value, and `x = value` declares or sets a local. |
+| `wiret new dir` / `wiret init [dir]` | Create a project (section 7.3) with a starter module and the Git setup below, or make an existing directory one. |
+| `wiret init-git` | Write the Git setup below: the merge driver, the `textconv` filter and the `wiret.ids` union merge. |
+| `wiret explain E0310` | What a diagnostic code (section 4.7) or runtime status (section 6) means; without a code, list them all. |
+| `wiret caps file.wiret` | Print the capabilities a module requests (`wr.caps`, section 5.2). |
+| `wiret schema --json` | Print the node registry (section 3.5). |
+| `wiret edit file.wiret request.json` | Apply an editing-protocol request (section 7.2); `--dry-run` prints the result without writing. |
 | wiret svg file.wiret Func | Render a graph to SVG from its nodes' positions, so a pull request can show the diagram next to the text diff. |
 
 Suggested Git setup:
