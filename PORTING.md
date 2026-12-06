@@ -1,7 +1,9 @@
 # Porting conventions (Python prototype → TypeScript)
 
-The TypeScript in `src/core/` is a line-for-line port of `prototype/wiret/*.py`. These rules
-keep independently ported modules compatible with each other.
+The TypeScript in `src/core/` is a line-for-line port of `prototype/wiret/*.py`. The prototype
+is no longer in this repository; it lives upstream, in
+[lcosti20/wiret](https://github.com/lcosti20/wiret). These rules keep independently ported
+modules compatible with each other.
 
 ## Names
 - Module `wiret/foo.py` becomes `src/core/foo.ts`. Import siblings as `./foo.js` (ESM, `.js` suffix).

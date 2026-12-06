@@ -366,6 +366,11 @@ function checkMacroRecursion(_module: Module, idx: ModuleIndex, D: D): void {
 const NUMBERED = /^([A-Za-z_]+)(\d+)$/;
 
 function checkGraph(g: Graph, idx: ModuleIndex, D: D): void {
+  // results a Return may leave unbound: their locals hold the value (section 2.3)
+  const usedLocals = new Set(g.nodes.filter((n) => n.kind === "GetLocal" || n.kind === "SetLocal" || PLACE_MUTATORS.has(n.kind))
+    .map((n) => n.symbol));
+  const resultLocals = g.kind === "macro" ? new Set<string>()
+    : new Set(g.result_list.filter((r) => r.type !== "exec" && usedLocals.has(r.name)).map((r) => r.name));
   const G = g.name;
   const info = new GraphInfo(g, idx);
   const nodes = info.nodes, sigs = info.sigs;
@@ -438,7 +443,8 @@ function checkGraph(g: Graph, idx: ModuleIndex, D: D): void {
     }
     if (!sig.error && n.kind !== "Exit" && n.kind !== "Leave")
       for (const p of sig.data_ins)
-        if (!bound.has(p.name) && p.default_ === null && !valued.has(p.name))
+        if (!bound.has(p.name) && p.default_ === null && !valued.has(p.name) &&
+            !(n.kind === "Return" && resultLocals.has(p.name)))
           D("W0201", `input '${p.name}' is unbound and has no default`, G, n.id, p.name, { type: p.type });
     const listed = new Set<string>();
     for (const e of n.execs) {

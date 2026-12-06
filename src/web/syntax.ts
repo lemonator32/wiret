@@ -29,11 +29,15 @@ export function makeHighlighter(rules) {
     token.lastIndex = 0;
     for (let m; (m = token.exec(line)); ) {
       if (!m[0]) { token.lastIndex++; continue; }
-      let tag = tagOf(m[0]);
+      let tag = m[0] === "as" ? "kw" : tagOf(m[0]);
       if (tag === "kw") {      // as syntax.is_name: a keyword only where a statement starts
         const before = line.slice(0, m.index), after = line.slice(m.index + m[0].length);
         const rest = after.trimStart(), word = m[0];
-        if (after.startsWith(".") || after.startsWith("(") || rest.startsWith("=") ||
+        if (word === "it" && after.startsWith(".") && !before.endsWith(".")) {
+          // `it.index`: the captured pins
+        } else if (word === "as" && before.includes("|")) {
+          // `.each|.index as row|`
+        } else if (after.startsWith(".") || after.startsWith("(") || rest.startsWith("=") ||
             (rest.startsWith(":") && !rest.startsWith("::"))) tag = null;
         else if (!/^\s*!?\s*$/.test(before)) {
           const prev = before.trim().split(/\s+/);
@@ -47,14 +51,26 @@ export function makeHighlighter(rules) {
     return out;
   };
 
-  /** The text as HTML, each coloured token in a <span class="t-TAG">. */
-  const html = (text) => text.split("\n").map((line) => {
+  /** The text as HTML, each coloured token in a <span class="t-TAG">. `marks`, line index ->
+   *  column -> class, wraps single characters in a <span> of their own: the `~` of a
+   *  metadata block, which the Source pane draws as a chip. */
+  const html = (text, marks = null) => text.split("\n").map((line, i) => {
+    const mk = marks?.get(i);
+    const esc = (from, to) => {
+      if (!mk) return escape(line.slice(from, to));
+      let s = "";
+      for (let j = from; j < to; j++) {
+        const c = mk.get(j);
+        s += c ? `<span class="${c}">${escape(line[j])}</span>` : escape(line[j]);
+      }
+      return s;
+    };
     let s = "", at = 0;
     for (const [a, b, tag] of spans(line)) {
-      s += escape(line.slice(at, a)) + `<span class="t-${tag}">${escape(line.slice(a, b))}</span>`;
+      s += esc(at, a) + `<span class="t-${tag}">${esc(a, b)}</span>`;
       at = b;
     }
-    return s + escape(line.slice(at));
+    return s + esc(at, line.length);
   }).join("\n");
 
   return { spans, html };

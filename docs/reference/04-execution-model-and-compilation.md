@@ -14,7 +14,7 @@ Each call frame has a small **continuation stack**. Its entries are either a *co
 - A chain **ends** where an exec output is unconnected (or a node has no exec output). Ending pops the continuation stack and jumps to the popped continuation. If the stack holds no continuation, the frame ends: an event finishes. A function that declares results must have run `Return` first: the compiler rejects (`E0303`) any path it can prove ends with an empty stack, and warns (`W0302`) where it cannot decide. At run time such a function returns the zero value of every result.
 - `Sequence` with `n` outputs pushes continuations for outputs `n-1` down to `1`, then jumps to output `0`. Each chain therefore runs to its end before the next starts, and the last chain runs in tail position with nothing pending.
 - `Exit` leaves a macro by jumping to the caller's chain wired to that macro output. Placed on the first output of a `Sequence`, it runs that chain as a subroutine: when the chain ends, the continuation resumes the macro. That is how `ForRange` in section 2.6 works, with no loop primitive and no separate call node.
-- `Return` discards the whole frame, including pending continuations.
+- `Return` discards the whole frame, including pending continuations. A result that `Return` leaves unbound returns the result's local, when the graph names it with `GetLocal`, `SetLocal` or a container node (section 2.3, *Parameters and results are locals*); `Entry` copies each parameter into its local the same way, so `it.x` keeps the value passed in.
 
 Because every bytecode label is a type-safe jump target (section 5.5), the stack's depth does not have to be statically known. When the compiler can prove the depth (the common case), the optimiser replaces the push/pop pair with a direct branch, and the generated code looks like structured code.
 
@@ -72,7 +72,7 @@ Section 7.4 requires each of these as a trace test (expected `S` after every ste
 
 1. **Nested loops.** A `ForRange` inside the `each` chain of another. At the inner `each` body, `S` holds the outer `bump` below the inner `bump`; the inner `done` returns to the outer chain's next node.
 2. **`Sequence` inside a macro body.** A macro that sequences two `Exit`s, to confirm the later one runs only after the caller's chain for the earlier one has ended.
-3. **Early exit.** A `Return` inside the `each` chain discards the pending `bump` with the frame. A `goto break` inside the loop's block (the `each` block binds `break`) reaches `Leave done`, which drops the pending `bump`, and any continuation the body itself pushed, and runs `done`. From a loop nested in another, `break` of the outer loop also drops the inner loop's continuations.
+3. **Early exit.** A `Return` inside the `each` chain discards the pending `bump` with the frame. A `goto it.break` inside the loop's block (the `each` block captures `.break`) reaches `Leave done`, which drops the pending `bump`, and any continuation the body itself pushed, and runs `done`. From a loop nested in another, `break` of the outer loop also drops the inner loop's continuations.
 4. **Unwired `Exit`.** `Exit` to an unwired caller output behaves as a chain end and pops a pending continuation if one exists.
 5. **Faults.** A fault in the `each` chain with a `Try` outside the loop pops the pending `bump` and everything above the marker; a `Try` entirely inside the `each` chain leaves the macro's continuation untouched.
 6. **Join.** Two producers wired to one exec input, each storing a value in a local that the join reads; a read of an impure output whose producer is on only one of the paths is rejected (`E0310`).
@@ -157,7 +157,7 @@ Some faults cannot be caught: fuel exhausted, memory limit exceeded, and a fiber
 
 | Code | Meaning |
 | --- | --- |
-| `E0101` / `E0102` | A binding, bare name or `goto` names nothing (no named node, block name or parameter) / a duplicate: node name, local, declaration, struct field or enum member; also a struct or enum named like a built-in type (section 2.3). |
+| `E0101` / `E0102` | A binding, bare name, `it.name` or `goto` names nothing (no named node, captured pin or parameter) / a duplicate: node name, local, declaration, struct field or enum member; also a struct or enum named like a built-in type (section 2.3). |
 | `E0103` | Unknown pin on a node. |
 | `E0104` | A decorator name without a dot that is neither a semantic nor a metadata decorator, or a decorator where it does not apply (section 2.4). |
 | `E0110` | Wire type mismatch (and no supertype relation); also a literal, field default, enum member value or `Switch` case value that does not fit its type, including a vector tuple of the wrong length; and a type argument the kind does not accept, such as `Add#<quat>` (section 3.1.1). |

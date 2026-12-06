@@ -16,24 +16,24 @@ class Rectangle impl Shape {
 
   @note("A rectangle's area is width times height.")
   func Area(self) -> (area: i32) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(757, 0)}(
-      .area <- Mul#<i32>{pos=(559, 68)}(
-        .a <- GetField Rectangle.width{pos=(282, 68)}(
-          .obj <- self
-        )
-        .b <- GetField Rectangle.height{pos=(283, 125)}(
-          .obj <- self
-        )
-      )
+    exec ~{(0, 0)} Entry()
+    exec ~{(757, 0)} Return(
+      .area <- ~{(559, 68)} Mul#<i32>(
+        .a <- ~{(282, 68)} GetField Rectangle.width(
+          .obj <- it.self,
+        ),
+        .b <- ~{(283, 125)} GetField Rectangle.height(
+          .obj <- it.self,
+        ),
+      ),
     )
   }
 
   @note("Square inherits this, but gives its own Name.")
   func Name(self) -> (name: string) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(250, 0)}(
-      .name <- "Rectangle"
+    exec ~{(0, 0)} Entry()
+    exec ~{(250, 0)} Return(
+      .name <- "Rectangle",
     )
   }
 }
@@ -42,9 +42,9 @@ class Rectangle impl Shape {
 class Square : Rectangle {
   @note("Square gets Area from Rectangle and only renames itself, so it is a Shape too.")
   func Name(self) -> (name: string) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(250, 0)}(
-      .name <- "Square"
+    exec ~{(0, 0)} Entry()
+    exec ~{(250, 0)} Return(
+      .name <- "Square",
     )
   }
 }
@@ -56,27 +56,27 @@ class Triangle impl Shape {
 
   @note("Half of base times height.")
   func Area(self) -> (area: i32) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(1010, -2)}(
-      .area <- Div#<i32>{pos=(787, 71)}(
-        .a <- Mul#<i32>{pos=(632, 71)}(
-          .a <- GetField Triangle.base{pos=(338, 71)}(
-            .obj <- self
-          )
-          .b <- GetField Triangle.height{pos=(338, 142)}(
-            .obj <- self
-          )
-        )
-        .b <- 2
-      )
+    exec ~{(0, 0)} Entry()
+    exec ~{(1010, -2)} Return(
+      .area <- ~{(787, 71)} Div#<i32>(
+        .a <- ~{(632, 71)} Mul#<i32>(
+          .a <- ~{(338, 71)} GetField Triangle.base(
+            .obj <- it.self,
+          ),
+          .b <- ~{(338, 142)} GetField Triangle.height(
+            .obj <- it.self,
+          ),
+        ),
+        .b <- 2,
+      ),
     )
   }
 
   @note("Its name.")
   func Name(self) -> (name: string) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(250, 0)}(
-      .name <- "Triangle"
+    exec ~{(0, 0)} Entry()
+    exec ~{(250, 0)} Return(
+      .name <- "Triangle",
     )
   }
 }
@@ -86,54 +86,54 @@ class Triangle impl Shape {
 func Main() {
   local shapes: array#<Shape>
 
-  node rect = New Rectangle{pos=(250, 0)}()
-  node square = New Square{pos=(803, 0)}()
-  node tri = New Triangle{pos=(1750, 0)}()
-  node loop = Macro std.flow.ForEach#<Shape>{pos=(2250, 0)}(
-    .array <- GetLocal shapes{pos=(2023, 98)}()
+  node rect = ~{(250, 0)} New Rectangle()
+  node square = ~{(803, 0)} New Square()
+  node tri = ~{(1750, 0)} New Triangle()
+  node loop = ~{(2250, 0)} Macro std.flow.ForEach#<Shape>(
+    .array <- ~{(2023, 98)} GetLocal shapes(),
   )
   @note("Calling through the interface: each shape's own class decides what runs.")
-  node area = Call Shape.Area{pos=(2656, -3)}(
-    .self <- loop.item
+  node area = ~{(2656, -3)} Call Shape.Area(
+    .self <- loop.item,
   )
-  node name = Call Shape.Name{pos=(2921, 20)}(
-    .self <- loop.item
+  node name = ~{(2921, 20)} Call Shape.Name(
+    .self <- loop.item,
   )
 
-  exec Entry{pos=(0, 0)}()
+  exec ~{(0, 0)} Entry()
   exec rect
-  exec ArrayAdd#<Shape> shapes{pos=(500, 0)}(
-    .item <- rect
+  exec ~{(500, 0)} ArrayAdd#<Shape> shapes(
+    .item <- rect,
   )
   exec square
-  exec SetField Rectangle.width{pos=(1000, 0)}(
-    .obj <- square
-    .value <- 5
+  exec ~{(1000, 0)} SetField Rectangle.width(
+    .obj <- square,
+    .value <- 5,
   )
-  exec SetField Rectangle.height{pos=(1250, 0)}(
-    .obj <- square
-    .value <- 5
+  exec ~{(1250, 0)} SetField Rectangle.height(
+    .obj <- square,
+    .value <- 5,
   )
-  exec ArrayAdd#<Shape> shapes{pos=(1500, 0)}(
-    .item <- square
+  exec ~{(1500, 0)} ArrayAdd#<Shape> shapes(
+    .item <- square,
   )
   exec tri
-  exec ArrayAdd#<Shape> shapes{pos=(1949, 0)}(
-    .item <- tri
+  exec ~{(1949, 0)} ArrayAdd#<Shape> shapes(
+    .item <- tri,
   )
   exec loop.each -> {
     exec area
     exec name
-    exec Call host.Log{pos=(3649, 20)}(
-      .message <- Call std.string.Concat{pos=(3445, 76)}(
-        .a <- Call std.string.Concat{pos=(3185, 76)}(
-          .a <- name
-          .b <- ": area "
-        )
-        .b <- Convert#<i32, string>{pos=(3054, 177)}(
-          .value <- area
-        )
-      )
+    exec ~{(3649, 20)} Call host.Log(
+      .message <- ~{(3445, 76)} Call std.string.Concat(
+        .a <- ~{(3185, 76)} Call std.string.Concat(
+          .a <- name,
+          .b <- ": area ",
+        ),
+        .b <- ~{(3054, 177)} Convert#<i32, string>(
+          .value <- area,
+        ),
+      ),
     )
   }
 }

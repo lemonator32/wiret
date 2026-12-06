@@ -9,14 +9,14 @@ class Animal {
 
   @note("What any animal says, unless its own class says otherwise. GetField reads this animal's name: self is the animal Speak was called on.")
   func Speak(self) -> (line: string) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(678, 0)}(
-      .line <- Call std.string.Concat{pos=(387, 82)}(
-        .a <- GetField Animal.name{pos=(208, 82)}(
-          .obj <- self
-        )
-        .b <- " makes a sound."
-      )
+    exec ~{(0, 0)} Entry()
+    exec ~{(678, 0)} Return(
+      .line <- ~{(387, 82)} Call std.string.Concat(
+        .a <- ~{(208, 82)} GetField Animal.name(
+          .obj <- it.self,
+        ),
+        .b <- " makes a sound.",
+      ),
     )
   }
 }
@@ -25,14 +25,14 @@ class Animal {
 class Cat : Animal {
   @note("Cat replaces Speak completely: an override. A Cat still has a name, inherited from Animal.")
   func Speak(self) -> (line: string) {
-    exec Entry{pos=(0, 0)}()
-    exec Return{pos=(711, 0)}(
-      .line <- Call std.string.Concat{pos=(449, 71)}(
-        .a <- GetField Cat.name{pos=(244, 71)}(
-          .obj <- self
-        )
-        .b <- " says Meow."
-      )
+    exec ~{(0, 0)} Entry()
+    exec ~{(711, 0)} Return(
+      .line <- ~{(449, 71)} Call std.string.Concat(
+        .a <- ~{(244, 71)} GetField Cat.name(
+          .obj <- it.self,
+        ),
+        .b <- " says Meow.",
+      ),
     )
   }
 }
@@ -41,15 +41,15 @@ class Cat : Animal {
 class Dog : Animal {
   @note("Dog keeps what Animal says and adds to it: CallParent runs Animal's Speak on this same dog.")
   func Speak(self) -> (line: string) {
-    node parent = CallParent Speak{pos=(138, 0)}()
+    node parent = ~{(138, 0)} CallParent Speak()
 
-    exec Entry{pos=(0, 0)}()
+    exec ~{(0, 0)} Entry()
     exec parent
-    exec Return{pos=(590, 0)}(
-      .line <- Call std.string.Concat{pos=(362, 67)}(
-        .a <- parent
-        .b <- " Woof!"
-      )
+    exec ~{(590, 0)} Return(
+      .line <- ~{(362, 67)} Call std.string.Concat(
+        .a <- parent,
+        .b <- " Woof!",
+      ),
     )
   }
 }
@@ -59,42 +59,42 @@ class Dog : Animal {
 func Main() {
   local pets: array#<Animal>
 
-  node cat = New Cat{pos=(1000, 0)}()
-  node dog = New Dog{pos=(250, 0)}()
-  node other = New Animal{pos=(1750, 0)}()
-  node loop = Macro std.flow.ForEach#<Animal>{pos=(2250, 0)}(
-    .array <- GetLocal pets{pos=(2050, 110)}()
+  node cat = ~{(1000, 0)} New Cat()
+  node dog = ~{(250, 0)} New Dog()
+  node other = ~{(1750, 0)} New Animal()
+  node loop = ~{(2250, 0)} Macro std.flow.ForEach#<Animal>(
+    .array <- ~{(2050, 110)} GetLocal pets(),
   )
   @note("Each pet runs its own class's Speak, though the array only knows they are Animals.")
-  node speak = Call Animal.Speak{pos=(2659, 0)}(
-    .self <- loop.item
+  node speak = ~{(2659, 0)} Call Animal.Speak(
+    .self <- loop.item,
   )
 
-  exec Entry{pos=(0, 0)}()
+  exec ~{(0, 0)} Entry()
   exec dog
-  exec SetField Animal.name{pos=(500, 0)}(
-    .obj <- dog
-    .value <- "Rex"
+  exec ~{(500, 0)} SetField Animal.name(
+    .obj <- dog,
+    .value <- "Rex",
   )
-  exec ArrayAdd#<Animal> pets{pos=(750, 0)}(
-    .item <- dog
+  exec ~{(750, 0)} ArrayAdd#<Animal> pets(
+    .item <- dog,
   )
   exec cat
-  exec SetField Animal.name{pos=(1250, 0)}(
-    .obj <- cat
-    .value <- "Tom"
+  exec ~{(1250, 0)} SetField Animal.name(
+    .obj <- cat,
+    .value <- "Tom",
   )
-  exec ArrayAdd#<Animal> pets{pos=(1500, 0)}(
-    .item <- cat
+  exec ~{(1500, 0)} ArrayAdd#<Animal> pets(
+    .item <- cat,
   )
   exec other
-  exec ArrayAdd#<Animal> pets{pos=(2000, 0)}(
-    .item <- other
+  exec ~{(2000, 0)} ArrayAdd#<Animal> pets(
+    .item <- other,
   )
   exec loop.each -> {
     exec speak
-    exec Call host.Log{pos=(2934, 0)}(
-      .message <- speak
+    exec ~{(2934, 0)} Call host.Log(
+      .message <- speak,
     )
   }
 }

@@ -8,24 +8,24 @@ extern func host.Log(message: string) -> ()
 func Main() {
   local score: i32
 
-  exec Entry{pos=(0, 0)}()
-  exec SetLocal score{pos=(200, 0)}(
-    .value <- 10
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0)} SetLocal score(
+    .value <- 10,
   )
-  exec SetLocal score{pos=(560, 0)}(
+  exec ~{(560, 0)} SetLocal score(
     @note("Add reads the score (10) and adds 5.")
-    .value <- Add#<i32>{pos=(360, 160)}(
-      .a <- GetLocal score{pos=(180, 260)}()
-      .b <- 5
-    )
+    .value <- ~{(360, 160)} Add#<i32>(
+      .a <- ~{(180, 260)} GetLocal score(),
+      .b <- 5,
+    ),
   )
-  exec Call host.Log{pos=(980, 0)}(
-    .message <- Call std.string.Concat{pos=(780, 180)}(
-      .a <- "Your score is "
+  exec ~{(980, 0)} Call host.Log(
+    .message <- ~{(780, 180)} Call std.string.Concat(
+      .a <- "Your score is ",
       @note("Log needs text, so Convert turns the number into text.")
-      .b <- Convert#<i32, string>{pos=(600, 320)}(
-        .value <- GetLocal score{pos=(440, 420)}()
-      )
-    )
+      .b <- ~{(600, 320)} Convert#<i32, string>(
+        .value <- ~{(440, 420)} GetLocal score(),
+      ),
+    ),
   )
 }

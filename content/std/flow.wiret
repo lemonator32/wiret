@@ -11,23 +11,23 @@ macro DoN(in: exec, reset: exec, n: i32) -> (out: exec, counter: i32) {
   exec Entry().in -> {
     exec Branch(
       .cond <- Lt#<i32>(
-        .a <- cur
-        .b <- n
-      )
+        .a <- cur,
+        .b <- it.n,
+      ),
     ).then -> {
       exec SetState count(
         .value <- Add#<i32>(
-          .a <- cur
-          .b <- 1
-        )
+          .a <- cur,
+          .b <- 1,
+        ),
       )
       exec Exit out(
-        .counter <- cur
+        .counter <- cur,
       )
     }
   }.reset -> {
     exec SetState count(
-      .value <- 0
+      .value <- 0,
     )
   }
 }
@@ -38,16 +38,16 @@ macro DoOnce(in: exec, reset: exec) -> (out: exec) {
 
   exec Entry().in -> {
     exec Branch(
-      .cond <- GetState fired()
+      .cond <- GetState fired(),
     ).else -> {
       exec SetState fired(
-        .value <- true
+        .value <- true,
       )
       exec Exit out()
     }
   }.reset -> {
     exec SetState fired(
-      .value <- false
+      .value <- false,
     )
   }
 }
@@ -58,17 +58,17 @@ macro FlipFlop(in: exec) -> (a: exec, b: exec, is_a: bool) {
 
   exec Entry()
   exec Branch(
-    .cond <- GetState on_b()
+    .cond <- GetState on_b(),
   ).then -> {
     exec SetState on_b(
-      .value <- false
+      .value <- false,
     )
     exec Exit a(
-      .is_a <- true
+      .is_a <- true,
     )
   }.else -> {
     exec SetState on_b(
-      .value <- true
+      .value <- true,
     )
     exec Exit b()
   }
@@ -80,35 +80,35 @@ macro ForEach#<T>(in: exec, break: exec, array: array#<T>) -> (each: exec, done:
 
   node cur = GetLocal i()
   node got = ArrayGet#<T>(
-    .array <- array
-    .index <- cur
+    .array <- it.array,
+    .index <- cur,
   )
   node len = ArrayLength#<T>(
-    .array <- array
+    .array <- it.array,
   )
   node test = Branch(
     .cond <- Lt#<i32>(
-      .a <- cur
-      .b <- len.length
-    )
+      .a <- cur,
+      .b <- len.length,
+    ),
   )
 
   exec Entry().in -> {
     exec SetLocal i(
-      .value <- 0
+      .value <- 0,
     )
     exec test.then -> {
       exec Sequence#count<2>().then[0] -> {
         exec Exit each(
-          .item <- got.item
-          .index <- cur
+          .item <- got.item,
+          .index <- cur,
         )
       }.then[1]
       exec SetLocal i(
         .value <- Add#<i32>(
-          .a <- cur
-          .b <- 1
-        )
+          .a <- cur,
+          .b <- 1,
+        ),
       )
       goto test
     }.else -> {
@@ -125,40 +125,40 @@ macro ForEachMap#<K, V>(in: exec, break: exec, map: map#<K, V>) -> (each: exec, 
 
   node cur = GetLocal i()
   node got_key = MapKeyAt#<K, V>(
-    .map <- map
-    .index <- cur
+    .map <- it.map,
+    .index <- cur,
   )
   node got_value = MapValueAt#<K, V>(
-    .map <- map
-    .index <- cur
+    .map <- it.map,
+    .index <- cur,
   )
   node len = MapLength#<K, V>(
-    .map <- map
+    .map <- it.map,
   )
   node test = Branch(
     .cond <- Lt#<i32>(
-      .a <- cur
-      .b <- len.length
-    )
+      .a <- cur,
+      .b <- len.length,
+    ),
   )
 
   exec Entry().in -> {
     exec SetLocal i(
-      .value <- 0
+      .value <- 0,
     )
     exec test.then -> {
       exec Sequence#count<2>().then[0] -> {
         exec Exit each(
-          .key <- got_key.key
-          .value <- got_value.value
-          .index <- cur
+          .key <- got_key.key,
+          .value <- got_value.value,
+          .index <- cur,
         )
       }.then[1]
       exec SetLocal i(
         .value <- Add#<i32>(
-          .a <- cur
-          .b <- 1
-        )
+          .a <- cur,
+          .b <- 1,
+        ),
       )
       goto test
     }.else -> {
@@ -176,26 +176,26 @@ macro ForRange(in: exec, break: exec, first: i32, last: i32) -> (each: exec, don
   node cur = GetLocal i()
   node test = Branch(
     .cond <- Le#<i32>(
-      .a <- cur
-      .b <- last
-    )
+      .a <- cur,
+      .b <- it.last,
+    ),
   )
 
   exec Entry().in -> {
     exec SetLocal i(
-      .value <- first
+      .value <- it.first,
     )
     exec test.then -> {
       exec Sequence#count<2>().then[0] -> {
         exec Exit each(
-          .index <- cur
+          .index <- cur,
         )
       }.then[1]
       exec SetLocal i(
         .value <- Add#<i32>(
-          .a <- cur
-          .b <- 1
-        )
+          .a <- cur,
+          .b <- 1,
+        ),
       )
       goto test
     }.else -> {
@@ -213,26 +213,26 @@ macro Repeat(in: exec, break: exec, times: i32) -> (body: exec, done: exec, inde
   node cur = GetLocal i()
   node test = Branch(
     .cond <- Lt#<i32>(
-      .a <- cur
-      .b <- times
-    )
+      .a <- cur,
+      .b <- it.times,
+    ),
   )
 
   exec Entry().in -> {
     exec SetLocal i(
-      .value <- 0
+      .value <- 0,
     )
     exec test.then -> {
       exec Sequence#count<2>().then[0] -> {
         exec Exit body(
-          .index <- cur
+          .index <- cur,
         )
       }.then[1]
       exec SetLocal i(
         .value <- Add#<i32>(
-          .a <- cur
-          .b <- 1
-        )
+          .a <- cur,
+          .b <- 1,
+        ),
       )
       goto test
     }.else -> {

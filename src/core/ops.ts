@@ -117,14 +117,16 @@ export function inside(b: Box, p: Place): boolean {
   return b.x <= p.x && p.x <= b.x + b.w && b.y <= p.y && p.y <= b.y + b.h;
 }
 
-/** Move a node, or a box and every node that lies inside it (section 2.3). */
+/** Move a node, a Note, or a Box and every node that lies inside it (section 2.3). */
 export function place(g: Graph, nid: string, x: number, y: number): void {
   const b = g.box(nid);
   if (b !== null) {
     const dx = Math.trunc(x) - b.x, dy = Math.trunc(y) - b.y;
-    for (const p of g.places.filter((p) => inside(b, p))) {
-      p.x += dx;
-      p.y += dy;
+    if (b.kind === "Box") {             // a Note carries nothing
+      for (const p of g.places.filter((p) => inside(b, p))) {
+        p.x += dx;
+        p.y += dy;
+      }
     }
     b.x = Math.trunc(x);
     b.y = Math.trunc(y);

@@ -211,6 +211,7 @@ function applyEdit(g: Graph, info: GraphInfo, idx: ModuleIndex, req: Record<stri
     case "make_struct": return canvasedit.makeForPin(g, req.node, req.pin, req.type, geom)[1];
     case "break_struct": return canvasedit.breakStruct(g, req.node, req.pin, req.type, geom)[1];
     case "rename": return canvasedit.renameNode(g, req.node, req.text);
+    case "alias": return canvasedit.setAlias(g, idx, req.node, req.pin, req.text);
     case "label": return canvasedit.setLabel(g, req.node, req.text, REMEMBERED);
     case "color": return canvasedit.setColor(g, req.node, req.text, REMEMBERED);
     case "toggle_attr": return canvasedit.toggleAttr(g, req.node, req.name);
@@ -221,6 +222,8 @@ function applyEdit(g: Graph, info: GraphInfo, idx: ModuleIndex, req: Record<stri
     case "add_note": return canvasedit.addNote(g, req.on ?? null, req.text);
     case "edit_note": return canvasedit.editNote(g, req.key, req.text);
     case "delete_note": return canvasedit.deleteNote(g, req.key);
+    case "add_text_note": return canvasedit.addTextNote(g, req.x ?? 0, req.y ?? 0, req.text);
+    case "note_text": return canvasedit.setTextNote(g, req.box, req.text);
     case "add_box": return canvasedit.addBox(g, req.x ?? 0, req.y ?? 0, req.text, req.member ?? null);
     case "resize": return canvasedit.resizeBox(g, req.box, req.text);
     case "retitle": return canvasedit.retitleBox(g, req.box, req.text);
@@ -281,6 +284,7 @@ export function menu(source: string, graph: string, t: Record<string, any>): Men
     choice("Search nodes…   (Tab)", null, null, "", { client: "palette" });
     out.push(sep);
     choice("Add box here…", "add_box", "Box title:", "", { x: t.x ?? 0, y: t.y ?? 0 });
+    choice("Add text note here…", "add_text_note", "Note text:", "", { x: t.x ?? 0, y: t.y ?? 0 });
     choice("Add graph note…", "add_note", "Note text for the whole graph:", "", { on: null });
     choice("Add local…", "add_local", "Add local: " + canvasedit.localPrompt(idx), "", { kind: "local" });
   } else if (kind === "node") {
@@ -297,6 +301,9 @@ export function menu(source: string, graph: string, t: Record<string, any>): Men
     } else if (d === "in" && idx.structs.has(p.type)) choice(`Make a ${p.type} for '${pin}'`, "make_struct", null, "", { node: nid, pin, type: p.type });
     else if (d === "in" && !p.is_exec) choice(`Set literal for '${pin}'…`, null, null, "", { client: "editPin", node: nid, pin });
     if (d === "out" && idx.structs.has(p.type)) choice(`Break '${pin}' into fields`, "break_struct", null, "", { node: nid, pin, type: p.type });
+    const itName = d === "out" ? canvasedit.capturedName(g, idx, nid, pin) : null;
+    if (itName !== null)
+      choice("Alias…", "alias", `Read '${pin}' as it.NAME; the name (empty for '${pin}'):`, itName !== pin ? itName : "", { node: nid, pin });
     choice("Disconnect", "disconnect", null, "", { node: nid, dir: d, pin });
     if (canvasedit.removablePin(g.node(nid), pin, d)) choice(`Remove pin '${pin}'`, "remove_pin", null, "", { node: nid, pin });
     out.push(sep);
@@ -305,6 +312,13 @@ export function menu(source: string, graph: string, t: Record<string, any>): Men
     const bid = t.box;
     const b = g.box(bid);
     if (b === null) return [];
+    if (b.kind === "Note") {
+      choice("Edit text…", "note_text", "Text:", b.text, { box: bid });
+      choice("Colour…", "color", "Colour such as #C0392B (empty to clear):", canvasedit.currentProp(g, bid, "color"), { node: bid });
+      out.push(sep);
+      choice("Delete note", "delete", null, "", { node: bid });
+      return out;
+    }
     choice("Rename title…", "retitle", "Title:", b.title, { box: bid });
     choice("Resize…", "resize", "width, height:", `${b.w}, ${b.h}`, { box: bid });
     choice("Colour…", "color", "Colour such as #C0392B (empty to clear):", canvasedit.currentProp(g, bid, "color"), { node: bid });
@@ -397,8 +411,10 @@ export function debugRun(source: string, func = "Main", deterministic = false, f
     const values = fr.namedLocals();
     const vars: [string, string, string, string][] = [];
     if (gdef)
-      for (const [kind, list] of [["parameter", gdef.params], ["local", gdef.locals]] as const)
-        for (const p of list) if (values.has(p.name)) vars.push([p.name, kind, p.type, formatValue(p.type, values.get(p.name), idx)]);
+      // a parameter's value passed in is `it.x`; its local `x` may have changed since
+      for (const [kind, list, pre] of [["parameter", gdef.params, "it."], ["local", gdef.allLocals(), ""]] as const)
+        for (const p of list)
+          if (values.has(pre + p.name)) vars.push([pre + p.name, kind, p.type, formatValue(p.type, values.get(pre + p.name), idx)]);
     const pins: Record<string, string> = {};
     for (const [n, p, v] of fr.pinValues().values()) {
       if (n.includes("/") || n.includes("!")) continue;
